@@ -6,6 +6,8 @@
 
 LaunchScope turns make.fun’s sealed DefiLlama snapshot into a transparent pre-token opportunity board. It ranks protocols by modeled implied value, scores the completeness of the evidence separately, and gives every protocol a budgeted farming plan with explicit time, cost, risk, and exit rules.
 
+The full selection rules, model assumptions, risk flags, and planning logic are documented in [METHODOLOGY.md](METHODOLOGY.md).
+
 ## What makes the radar useful
 
 - Covers all 40 required watchlist protocols and adds early protocols below the TVL floor.
