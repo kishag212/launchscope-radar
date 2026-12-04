@@ -12,8 +12,9 @@ The full selection rules, model assumptions, risk flags, and planning logic are 
 
 - Covers all 40 required watchlist protocols and adds early protocols below the TVL floor.
 - Keeps live-token protocols out of the pre-token ranking.
-- Uses one auditable valuation function based on TVL, seven-day growth, and operating age.
+- Uses one auditable valuation function based on TVL, category, seven-day growth, operating age, and staleness.
 - Separates modeled value from evidence confidence.
+- Adds a launch signal and explicit uncertainty range without pretending to predict issuance.
 - Offers high-conviction, momentum, and lean-capital shortlists.
 - Works entirely offline with no framework, package dependency, or network request.
 
@@ -32,10 +33,10 @@ Then open `http://localhost:4173/dashboard/`.
 The valuation function applies the same rules to every protocol:
 
 ```text
-implied value = TVL × 0.25 × growth multiplier × maturity multiplier
+implied value = TVL × 0.22 × category × growth × maturity × staleness
 ```
 
-Growth is capped to limit one-week outliers. Maturity uses the recorded listing age and a documented fallback when age is unavailable. Confidence is a separate data-quality measure and never changes the value ranking.
+Growth is capped to limit one-week outliers. Category rules are broad and name-independent. Maturity and staleness use the recorded listing age with a documented fallback when age is unavailable. Confidence and launch signal are separate from the value ranking.
 
 ## Safety
 

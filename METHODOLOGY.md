@@ -37,21 +37,34 @@ Live-token market values never enter the pre-token ranking.
 
 ## Implied-value model
 
-The model begins with 25 percent of observed TVL.
+The model begins with 22 percent of observed TVL.
 This base is a comparative scale, not a forecasted fully diluted valuation.
+An auditable category factor ranges from 0.82 to 1.12.
+The factor reflects broad capital-efficiency patterns such as lending, allocation, exchange, or bridge activity.
+Protocol names never affect this factor.
 Seven-day change is clamped between negative 60 and positive 120 percent.
-The clamped change is multiplied by a growth weight of 0.5.
+The clamped change is multiplied by a growth weight of 0.35.
 The resulting growth multiplier is one plus the weighted percentage change.
 Missing seven-day change receives a neutral growth multiplier.
-Maturity begins at 0.6 for a newly listed protocol.
-Maturity increases linearly across the first 1,095 observed days.
-The maturity adjustment reaches 1.0 after three years.
+Maturity begins at 0.72 for a newly listed protocol.
+Maturity increases linearly across the first 730 observed days.
+The maturity adjustment reaches 1.0 after two years.
 Unknown listing age is modeled as 365 days.
-Implied value equals TVL times the base multiple times growth times maturity.
+Protocols observed for more than 1,095 days receive a 0.85 staleness multiplier.
+Implied value equals TVL times the base, category, growth, maturity, and staleness multipliers.
 The final value is rounded to the nearest dollar and floored at one dollar.
+The interface displays an uncertainty range from 65 to 145 percent of the point estimate.
 Every protocol is scored by the same function.
 Protocol names never trigger special multipliers or exceptions.
 Ties are broken deterministically by slug.
+
+## Launch signal
+
+Launch signal is a zero-to-100 prioritization score separate from modeled value.
+It combines evidence confidence, bounded momentum, operating age, and required-watchlist status.
+The score helps distinguish a large theoretical value from an opportunity with measurable evidence.
+It does not predict that a token will launch.
+The board exposes the launch signal and confidence together to prevent false precision.
 
 ## Confidence
 
@@ -135,7 +148,8 @@ Search matches protocol name, category, and chain.
 Category filtering uses snapshot categories verbatim.
 Token-status tabs keep modeled and live values visually separate.
 Quick presets expose full, high-conviction, fast-mover, and lean-farm views.
-Sortable columns support rank, name, TVL, weekly change, and implied value.
+Sortable columns support rank, name, TVL, weekly change, launch signal, and implied value.
+Risk filtering separates measured, elevated, and high-risk snapshot profiles.
 Selecting a row opens its evidence and plan without navigating away.
 URL hashes preserve a selected protocol or category for repeatable screenshots.
 The page recomputes each selected implied value as an integrity check.

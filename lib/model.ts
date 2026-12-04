@@ -50,21 +50,25 @@ export interface ModelConstants {
   maturity_range: number;
   maturity_days: number;
   unknown_age_days: number;
+  stale_days: number;
+  stale_discount: number;
 }
 
 export const MODEL: ModelConstants = {
-  base_multiple: 0.25,
-  growth_weight: 0.5,
+  base_multiple: 0.22,
+  growth_weight: 0.35,
   growth_floor: -60,
   growth_cap: 120,
-  maturity_floor: 0.6,
-  maturity_range: 0.4,
-  maturity_days: 1095,
+  maturity_floor: 0.72,
+  maturity_range: 0.28,
+  maturity_days: 730,
   unknown_age_days: 365,
+  stale_days: 1095,
+  stale_discount: 0.15,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'launchscope-2';
+export const MODEL_VERSION = 'launchscope-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 160;
@@ -97,9 +101,11 @@ export interface BoardRow {
   implied_value_usd: number;
   model: {
     base_multiple: number;
+    category_multiplier: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
+    staleness_multiplier: number;
     age_days: number | null;
   };
   farm_steps: string[];
@@ -120,12 +126,20 @@ export interface RadarRow {
   implied_value_usd: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  category_multiplier: number;
+  staleness_multiplier: number;
   confidence_score: number;
   confidence_label: 'high' | 'medium' | 'speculative';
   momentum_score: number;
+  launch_score: number;
+  risk_level: 'measured' | 'elevated' | 'high';
+  value_low_usd: number;
+  value_high_usd: number;
+  in_watchlist: boolean;
   capital_usd: number;
   hold_days: number;
   weekly_cost_usd: number;
+  total_fee_budget_usd: number;
   risk_flags: string[];
 }
 
@@ -179,17 +193,31 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-/** The three multipliers and the implied value one protocol gets under `model`. */
-export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): { implied: number; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
+/** Snapshot category economics: factors are broad business-model groups, never protocol names. */
+export function categoryMultiplier(category: string | null): number {
+  const value = (category ?? '').toLowerCase();
+  if (/(rwa|stable|cdp|lend|collateral)/.test(value)) return 1.12;
+  if (/(curator|allocator|yield)/.test(value)) return 1.05;
+  if (/(dex|liquidity|staking|restaking)/.test(value)) return 1;
+  if (/(bridge|chain)/.test(value)) return 0.82;
+  if (/(derivative|perpetual|prediction)/.test(value)) return 0.88;
+  return 0.95;
+}
+
+/** The model's factors and implied value for one protocol, derived only from its snapshot record. */
+export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: ModelConstants): { implied: number; growthPct: number; growthMult: number; maturityMult: number; categoryMult: number; stalenessMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
+  const categoryMult = categoryMultiplier(protocol.category);
+  const excessAge = Math.max(0, ageForModel - model.stale_days);
+  const stalenessMult = 1 - Math.min(excessAge / model.stale_days, 1) * model.stale_discount;
   const base = protocol.tvl_usd * model.base_multiple;
-  const implied = Math.max(1, Math.round(base * growthMult * maturityMult));
-  return { implied, growthPct, growthMult, maturityMult, age };
+  const implied = Math.max(1, Math.round(base * categoryMult * growthMult * maturityMult * stalenessMult));
+  return { implied, growthPct, growthMult, maturityMult, categoryMult, stalenessMult, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -237,8 +265,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const { implied, growthPct, growthMult, maturityMult, age } = impliedValue(p, snapshot.as_of, model);
-    return { p, implied, growthPct, growthMult, maturityMult, age };
+    const { implied, growthPct, growthMult, maturityMult, categoryMult, stalenessMult, age } = impliedValue(p, snapshot.as_of, model);
+    return { p, implied, growthPct, growthMult, maturityMult, categoryMult, stalenessMult, age };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -258,9 +286,11 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     implied_value_usd: s.implied,
     model: {
       base_multiple: model.base_multiple,
+      category_multiplier: s.categoryMult,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
+      staleness_multiplier: round4(s.stalenessMult),
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
@@ -309,20 +339,21 @@ function weeklyCostFor(p: SnapshotProtocol): number {
 
 /** Data confidence is separate from value: it rewards complete, seasoned snapshot evidence. */
 function confidenceFor(p: SnapshotProtocol, age: number | null): number {
-  let score = 45;
-  if (p.change_7d !== null) score += 18;
-  if (age !== null) score += 17;
-  if (p.chains.length > 0) score += 8;
-  if (p.tvl_usd >= 50_000_000) score += 7;
-  if (age !== null && age >= 90) score += 5;
+  let score = 40;
+  if (p.change_7d !== null) score += 15;
+  if (age !== null) score += 15;
+  if (p.chains.length > 0) score += 10;
+  if (p.tvl_usd >= 50_000_000) score += 10;
+  if (age !== null && age >= 180) score += 10;
   return Math.min(100, score);
 }
 
 function riskFlagsFor(p: SnapshotProtocol, age: number | null): string[] {
   const flags: string[] = [];
   if (p.change_7d === null) flags.push('7d growth unavailable');
+  else if (p.change_7d <= -20) flags.push('sharp TVL contraction');
   else if (p.change_7d < -10) flags.push('TVL contracting');
-  else if (p.change_7d > 50) flags.push('growth may be transient');
+  else if (Math.abs(p.change_7d) > 50) flags.push('growth may be transient');
   if (age === null) flags.push('listing age unknown');
   else if (age < 90) flags.push('short operating history');
   else if (age > 1_095) flags.push('long-running without a recorded token');
@@ -335,17 +366,17 @@ function riskFlagsFor(p: SnapshotProtocol, age: number | null): string[] {
 function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
   const name = p.name;
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply $${capital} of USDC to ${name} on ${chain} and keep the position open.`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.`;
-  if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${name} and use the bridged funds in its app.`;
-  if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt.`;
-  if (c.includes('perpetual') || c.includes('derivative')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedge.`;
-  if (c.includes('prediction')) return `Fund $${capital} and place one market position on ${name}.`;
-  if (c.includes('curator') || c.includes('allocator')) return `Deposit $${capital} into a ${name} vault on ${chain} and keep the shares.`;
-  if (c.includes('stable')) return `Mint or deposit $${capital} of the stable asset through ${name} on ${chain}.`;
-  if (c.includes('rwa')) return `Mint $${capital} of the protocol's yield asset on ${chain} and hold it.`;
-  if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain} and keep the policy.`;
-  return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `ENTER — supply 80% of the $${capital} budget as a stable asset to ${name} on ${chain}; borrow no more than 10%, repay it after 24 hours, and retain the supply receipt.`;
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `ENTER — place 80% of the $${capital} budget in ${name}'s deepest non-leveraged pool on ${chain}, split 50/50, and retain 20% liquid for fees and rebalancing.`;
+  if (c.includes('bridge')) return `ENTER — move 80% of the $${capital} budget through ${name} to ${chain}, complete one 10% round trip, and retain 20% as a gas and exit reserve.`;
+  if (c.includes('staking') || c.includes('restak')) return `ENTER — stake 80% of the $${capital} budget through ${name} on ${chain}, retain 20% liquid, and record the receipt-token balance without adding leverage.`;
+  if (c.includes('perpetual') || c.includes('derivative')) return `ENTER — deposit 50% of the $${capital} budget as margin on ${name}, trade a hedged position below 25% notional, close it in the same session, and leave the remaining margin deposited.`;
+  if (c.includes('prediction')) return `ENTER — fund ${name} with 50% of the $${capital} budget, place one position capped at 10%, and keep the remainder liquid for exit.`;
+  if (c.includes('curator') || c.includes('allocator')) return `ENTER — deposit 80% of the $${capital} budget into ${name}'s largest stable-asset vault on ${chain}, retain 20% liquid, and record the vault-share balance.`;
+  if (c.includes('stable')) return `ENTER — mint or deposit 80% of the $${capital} budget through ${name} on ${chain}, complete one small redemption, and retain 20% for exit.`;
+  if (c.includes('rwa')) return `ENTER — confirm official eligibility first, then place at most 80% of the $${capital} budget in ${name}'s lowest-duration yield asset on ${chain}; never bypass access or identity checks.`;
+  if (c.includes('insurance')) return `ENTER — buy cover from ${name} on ${chain} with no more than 50% of the $${capital} budget and retain the policy receipt through expiry.`;
+  return `ENTER — deposit 80% of the $${capital} budget into ${name} on ${chain}, keep 20% liquid for fees and exit, and record the receipt balance.`;
 }
 
 /**
@@ -357,37 +388,39 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const weeklyCost = weeklyCostFor(p);
+  const weeks = Math.ceil(hold / 7);
+  const totalFees = weeklyCost * (weeks + 2);
   const action = actionFor(p, capital, chain);
   return [
     {
-      text: `Create a dedicated wallet for ${chain}, verify the protocol address from its own documentation, and fund only the planned position plus two weeks of fees.`,
-      cost: `$${capital + weeklyCost * 2} maximum wallet exposure`,
-      time: '10 minutes before the first interaction',
+      text: `VERIFY — open ${p.name}'s official documentation, match the ${chain} chain ID and contract address, review withdrawal terms, and save those facts in the activity log before connecting a dedicated wallet.`,
+      cost: '$0; do not sign or fund yet',
+      time: '15 minutes once before entry',
     },
     {
       text: action,
-      cost: `$${capital} of working capital plus about $${weeklyCost} network cost`,
-      time: '15 minutes to execute and verify',
+      cost: `$${capital} working-capital cap plus about $${weeklyCost} network cost`,
+      time: '20 minutes to execute, confirm, and log',
     },
     {
-      text: `Cap protocol exposure at $${capital}; unwind immediately if the position loses 8%, withdrawals pause, or the protocol reports an incident.`,
-      cost: `up to $${weeklyCost} for an emergency exit`,
-      time: '2 minutes to set alerts, then weekly review',
+      text: `PROVE ACTIVITY — once each week, change the position by 5% using the same category action, then record the transaction hash, before/after balance, fee, points, and any governance action.`,
+      cost: `about $${weeklyCost} each week; $${weeklyCost * weeks} across ${weeks} checks`,
+      time: `12 minutes weekly for ${weeks} weeks`,
     },
     {
-      text: `Return once each week and make one category-relevant action: add or remove 5%, rebalance collateral, swap a small amount, or cast a vote when available.`,
-      cost: `about $${weeklyCost} per weekly interaction`,
-      time: `10 minutes weekly for ${Math.ceil(hold / 7)} weeks`,
+      text: `CONTROL RISK — cap protocol exposure at $${capital}; exit immediately if value falls 8%, withdrawals pause, the official channel reports an incident, or the contract address changes unexpectedly.`,
+      cost: `reserve $${weeklyCost} for an emergency exit`,
+      time: '3 minutes to configure, then check with each weekly action',
     },
     {
-      text: `Keep the position active for ${hold} days and record transaction hashes, balance changes, points, governance votes, and the date of every interaction.`,
-      cost: `$${capital} remains exposed; tracking itself costs nothing`,
-      time: `${hold} days with a 5-minute weekly log`,
+      text: `HOLD — keep the qualifying position for ${hold} days without exceeding the budget; compare points earned, fees paid, position value, and withdrawal liquidity in the same log.`,
+      cost: `$${capital} remains at risk; total planned fees are capped near $${totalFees}`,
+      time: `${hold} calendar days`,
     },
     {
-      text: `At day ${hold}, check only the protocol's official rewards page, capture the final points balance, then unwind unless the position still earns enough to cover risk and fees.`,
-      cost: `about $${weeklyCost} to exit; never pay an unsolicited claim fee`,
-      time: '15 minutes for the final review and exit',
+      text: `EXIT — on day ${hold}, capture the official points balance and evidence log, withdraw through the same verified app, revoke approvals, and ignore any unsolicited claim link or fee request.`,
+      cost: `about $${weeklyCost} to exit; $${capital + totalFees} maximum planned cash envelope`,
+      time: '20 minutes for evidence, withdrawal, and approval cleanup',
     },
   ];
 }
@@ -409,14 +442,35 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
     }));
 }
 
+function launchScoreFor(row: BoardRow, confidence: number): number {
+  const scale = Math.min(30, Math.max(0, (Math.log10(Math.max(1, row.tvl_usd)) - 6) * 10));
+  const growth = Math.min(40, Math.max(-20, row.change_7d ?? 0));
+  const momentum = ((growth + 20) / 60) * 25;
+  const age = row.age_days;
+  const maturity = age === null ? 8 : age < 90 ? 8 : age < 365 ? 18 : age <= 1_095 ? 25 : 15;
+  return Math.round(Math.min(100, scale + momentum + maturity + confidence * 0.2));
+}
+
+function riskLevelFor(p: SnapshotProtocol, age: number | null, flags: string[]): 'measured' | 'elevated' | 'high' {
+  if ((p.change_7d ?? 0) <= -20 || Math.abs(p.change_7d ?? 0) > 100 || (age === null && p.change_7d === null)) return 'high';
+  if (flags.length >= 2 || (age !== null && age < 90)) return 'elevated';
+  return 'measured';
+}
+
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
-export function radarRow(row: BoardRow): RadarRow {
+export function radarRow(row: BoardRow, watchlist: Set<string> = new Set()): RadarRow {
   const protocol: SnapshotProtocol = {
     slug: row.slug, name: row.name, category: row.category, chains: row.chains,
     tvl_usd: row.tvl_usd, change_7d: row.change_7d, mcap_usd: row.mcap_usd,
     listed_at: row.listed_at, gecko_id: row.gecko_id, symbol: row.symbol,
   };
   const confidence = confidenceFor(protocol, row.age_days);
+  const flags = riskFlagsFor(protocol, row.age_days);
+  const changeVolatility = Math.min(0.2, Math.abs(row.change_7d ?? 0) / 500);
+  const uncertainty = Math.min(0.45, 0.15 + (100 - confidence) / 250 + changeVolatility);
+  const weeklyCost = weeklyCostFor(protocol);
+  const holdDays = holdDaysFor(row.age_days);
+  const launchScore = launchScoreFor(row, confidence);
   return {
     rank: row.rank,
     slug: row.slug,
@@ -431,13 +485,21 @@ export function radarRow(row: BoardRow): RadarRow {
     implied_value_usd: row.implied_value_usd,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
+    category_multiplier: row.model.category_multiplier,
+    staleness_multiplier: row.model.staleness_multiplier,
     confidence_score: confidence,
-    confidence_label: confidence >= 82 ? 'high' : confidence >= 68 ? 'medium' : 'speculative',
+    confidence_label: confidence >= 85 ? 'high' : confidence >= 68 ? 'medium' : 'speculative',
     momentum_score: Math.round(Math.min(100, Math.max(0, 50 + (row.change_7d ?? 0)))),
+    launch_score: launchScore,
+    risk_level: riskLevelFor(protocol, row.age_days, flags),
+    value_low_usd: Math.max(1, Math.round(row.implied_value_usd * (1 - uncertainty))),
+    value_high_usd: Math.round(row.implied_value_usd * (1 + uncertainty)),
+    in_watchlist: watchlist.has(row.slug),
     capital_usd: capitalFor(protocol),
-    hold_days: holdDaysFor(row.age_days),
-    weekly_cost_usd: weeklyCostFor(protocol),
-    risk_flags: riskFlagsFor(protocol, row.age_days),
+    hold_days: holdDays,
+    weekly_cost_usd: weeklyCost,
+    total_fee_budget_usd: weeklyCost * (Math.ceil(holdDays / 7) + 2),
+    risk_flags: flags,
   };
 }
 
@@ -446,6 +508,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const watchlist = new Set(snapshot.watchlist);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -456,7 +519,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
-    rows: board.map(radarRow),
+    rows: board.map((row) => radarRow(row, watchlist)),
     live,
   };
   return { board, radar };
