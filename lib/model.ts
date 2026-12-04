@@ -64,7 +64,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-1';
+export const MODEL_VERSION = 'launchscope-2';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 160;
@@ -120,6 +120,13 @@ export interface RadarRow {
   implied_value_usd: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  confidence_score: number;
+  confidence_label: 'high' | 'medium' | 'speculative';
+  momentum_score: number;
+  capital_usd: number;
+  hold_days: number;
+  weekly_cost_usd: number;
+  risk_flags: string[];
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -277,18 +284,51 @@ function chainOf(p: SnapshotProtocol): string {
 
 /** How much capital one farm position needs, from the protocol's own TVL. */
 function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 250;
-  if (p.tvl_usd >= 1_000_000_000) return 150;
-  if (p.tvl_usd >= 100_000_000) return 100;
-  return 50;
+  if (p.tvl_usd >= 5_000_000_000) return 500;
+  if (p.tvl_usd >= 1_000_000_000) return 250;
+  if (p.tvl_usd >= 100_000_000) return 150;
+  return 75;
 }
 
 /** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
 function holdDaysFor(age: number | null): number {
-  if (age === null) return 30;
+  if (age === null) return 45;
   if (age < 180) return 60;
   if (age < 365) return 45;
-  return 30;
+  return 28;
+}
+
+/** A conservative round-trip gas allowance from the protocol's first recorded chain. */
+function weeklyCostFor(p: SnapshotProtocol): number {
+  const chain = chainOf(p).toLowerCase();
+  if (chain.includes('ethereum')) return 25;
+  if (chain.includes('solana')) return 1;
+  if (['base', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'bsc'].some((x) => chain.includes(x))) return 3;
+  return 6;
+}
+
+/** Data confidence is separate from value: it rewards complete, seasoned snapshot evidence. */
+function confidenceFor(p: SnapshotProtocol, age: number | null): number {
+  let score = 45;
+  if (p.change_7d !== null) score += 18;
+  if (age !== null) score += 17;
+  if (p.chains.length > 0) score += 8;
+  if (p.tvl_usd >= 50_000_000) score += 7;
+  if (age !== null && age >= 90) score += 5;
+  return Math.min(100, score);
+}
+
+function riskFlagsFor(p: SnapshotProtocol, age: number | null): string[] {
+  const flags: string[] = [];
+  if (p.change_7d === null) flags.push('7d growth unavailable');
+  else if (p.change_7d < -10) flags.push('TVL contracting');
+  else if (p.change_7d > 50) flags.push('growth may be transient');
+  if (age === null) flags.push('listing age unknown');
+  else if (age < 90) flags.push('short operating history');
+  else if (age > 1_095) flags.push('long-running without a recorded token');
+  if (p.tvl_usd < 50_000_000) flags.push('below watchlist TVL floor');
+  if (weeklyCostFor(p) >= 20) flags.push('high network fees');
+  return flags.slice(0, 3);
 }
 
 /** The category's one action, in the words a farmer can follow. */
@@ -316,37 +356,38 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
+  const weeklyCost = weeklyCostFor(p);
   const action = actionFor(p, capital, chain);
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
-      cost: 'under $3 of gas for the first transaction',
-      time: '5 minutes',
+      text: `Create a dedicated wallet for ${chain}, verify the protocol address from its own documentation, and fund only the planned position plus two weeks of fees.`,
+      cost: `$${capital + weeklyCost * 2} maximum wallet exposure`,
+      time: '10 minutes before the first interaction',
     },
     {
       text: action,
-      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
-      time: '15 minutes to set up',
+      cost: `$${capital} of working capital plus about $${weeklyCost} network cost`,
+      time: '15 minutes to execute and verify',
     },
     {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
-      cost: 'about $2 of gas a week',
-      time: '10 minutes a week',
+      text: `Cap protocol exposure at $${capital}; unwind immediately if the position loses 8%, withdrawals pause, or the protocol reports an incident.`,
+      cost: `up to $${weeklyCost} for an emergency exit`,
+      time: '2 minutes to set alerts, then weekly review',
     },
     {
-      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
-      cost: `the $${capital} stays in the position`,
-      time: `${hold} days`,
+      text: `Return once each week and make one category-relevant action: add or remove 5%, rebalance collateral, swap a small amount, or cast a vote when available.`,
+      cost: `about $${weeklyCost} per weekly interaction`,
+      time: `10 minutes weekly for ${Math.ceil(hold / 7)} weeks`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
-      cost: 'no fee to check, and never pay to claim',
-      time: '10 minutes',
+      text: `Keep the position active for ${hold} days and record transaction hashes, balance changes, points, governance votes, and the date of every interaction.`,
+      cost: `$${capital} remains exposed; tracking itself costs nothing`,
+      time: `${hold} days with a 5-minute weekly log`,
     },
     {
-      text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
-      cost: 'nothing but the log',
-      time: '5 minutes',
+      text: `At day ${hold}, check only the protocol's official rewards page, capture the final points balance, then unwind unless the position still earns enough to cover risk and fees.`,
+      cost: `about $${weeklyCost} to exit; never pay an unsolicited claim fee`,
+      time: '15 minutes for the final review and exit',
     },
   ];
 }
@@ -370,6 +411,12 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
 export function radarRow(row: BoardRow): RadarRow {
+  const protocol: SnapshotProtocol = {
+    slug: row.slug, name: row.name, category: row.category, chains: row.chains,
+    tvl_usd: row.tvl_usd, change_7d: row.change_7d, mcap_usd: row.mcap_usd,
+    listed_at: row.listed_at, gecko_id: row.gecko_id, symbol: row.symbol,
+  };
+  const confidence = confidenceFor(protocol, row.age_days);
   return {
     rank: row.rank,
     slug: row.slug,
@@ -384,6 +431,13 @@ export function radarRow(row: BoardRow): RadarRow {
     implied_value_usd: row.implied_value_usd,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
+    confidence_score: confidence,
+    confidence_label: confidence >= 82 ? 'high' : confidence >= 68 ? 'medium' : 'speculative',
+    momentum_score: Math.round(Math.min(100, Math.max(0, 50 + (row.change_7d ?? 0)))),
+    capital_usd: capitalFor(protocol),
+    hold_days: holdDaysFor(row.age_days),
+    weekly_cost_usd: weeklyCostFor(protocol),
+    risk_flags: riskFlagsFor(protocol, row.age_days),
   };
 }
 

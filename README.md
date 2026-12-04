@@ -1,0 +1,44 @@
+# LaunchScope Radar
+
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/kishag212/launchscope-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/kishag212/launchscope-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+LaunchScope turns make.fun’s sealed DefiLlama snapshot into a transparent pre-token opportunity board. It ranks protocols by modeled implied value, scores the completeness of the evidence separately, and gives every protocol a budgeted farming plan with explicit time, cost, risk, and exit rules.
+
+## What makes the radar useful
+
+- Covers all 40 required watchlist protocols and adds early protocols below the TVL floor.
+- Keeps live-token protocols out of the pre-token ranking.
+- Uses one auditable valuation function based on TVL, seven-day growth, and operating age.
+- Separates modeled value from evidence confidence.
+- Offers high-conviction, momentum, and lean-capital shortlists.
+- Works entirely offline with no framework, package dependency, or network request.
+
+## Run it
+
+```sh
+mkdir -p out
+MAKEFUN_OUTPUT_DIR=out node main.ts --input /path/to/token-radar-01-kit/input/snapshot.json
+python3 -m http.server 4173 --directory out
+```
+
+Then open `http://localhost:4173/dashboard/`.
+
+## Model
+
+The valuation function applies the same rules to every protocol:
+
+```text
+implied value = TVL × 0.25 × growth multiplier × maturity multiplier
+```
+
+Growth is capped to limit one-week outliers. Maturity uses the recorded listing age and a documented fallback when age is unavailable. Confidence is a separate data-quality measure and never changes the value ranking.
+
+## Safety
+
+LaunchScope is a research interface, not financial advice. Implied values are model outputs, token issuance is never assumed, and each farm plan limits capital exposure and defines an exit condition.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>

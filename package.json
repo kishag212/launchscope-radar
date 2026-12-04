@@ -1,0 +1,10 @@
+{
+  "name": "launchscope-radar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node main.ts",
+    "check:syntax": "node --check main.ts && node --check dashboard/app.js"
+  }
+}
