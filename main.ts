@@ -20,6 +20,29 @@ const sourceBudget = 65_536;
 const picturePolicy = { max: 4, max_bytes: 524_288 };
 const safePictureName = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
+/** Read PNG or JPEG dimensions so a locally valid image cannot fail the competition's visual gate. */
+function pictureDimensions(filename: string): { width: number; height: number } | null {
+  const bytes = readFile(filename);
+  if (bytes.length >= 24 && bytes.subarray(1, 4).toString('ascii') === 'PNG') {
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  }
+  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 8 < bytes.length) {
+      if (bytes[offset] !== 0xff) { offset++; continue; }
+      const marker = bytes[offset + 1]!;
+      if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+      const length = bytes.readUInt16BE(offset + 2);
+      if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+        return { width: bytes.readUInt16BE(offset + 7), height: bytes.readUInt16BE(offset + 5) };
+      }
+      if (length < 2) break;
+      offset += length + 2;
+    }
+  }
+  return null;
+}
+
 /** Read `--flag value` or `--flag=value` without pulling in a command-line package. */
 function option(flag: string, defaultValue: string): string {
   const separate = process.argv.indexOf(`--${flag}`);
@@ -89,6 +112,11 @@ for (const filename of screenshotFiles) {
   if (!safePictureName.test(filename)) refuse(`unsafe screenshot filename: ${filename}`);
   const bytes = fileStatus(pathJoin(projectRoot, 'screenshots', filename)).size;
   if (bytes > picturePolicy.max_bytes) refuse(`${filename} exceeds the 512 KiB image cap`);
+  const dimensions = pictureDimensions(pathJoin(projectRoot, 'screenshots', filename));
+  if (!dimensions) refuse(`${filename} is not a readable PNG or JPEG`);
+  const longSide = Math.max(dimensions.width, dimensions.height);
+  const shortSide = Math.min(dimensions.width, dimensions.height);
+  if (longSide > 1_440 || shortSide < 800) refuse(`${filename} is ${dimensions.width}×${dimensions.height}; images require a long side at most 1440px and a short side at least 800px`);
 }
 
 const dossierOptions = {

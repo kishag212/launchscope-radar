@@ -4,17 +4,18 @@
 [![rank](https://make.fun/badge/token-radar-01/kishag212/launchscope-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/kishag212/launchscope-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-LaunchScope turns make.fun’s sealed DefiLlama snapshot into a transparent pre-token opportunity board. It ranks protocols by modeled implied value, scores the completeness of the evidence separately, and gives every protocol a budgeted farming plan with explicit time, cost, risk, and exit rules.
+LaunchScope turns make.fun’s sealed DefiLlama snapshot into a tested pre-token opportunity board. It fits valuation relationships on 119 live-token peers, validates them out of sample, estimates launch odds, and gives every protocol a fee-and-carry-aware farming verdict.
 
 The full selection rules, model assumptions, risk flags, and planning logic are documented in [METHODOLOGY.md](METHODOLOGY.md).
 
 ## What makes the radar useful
 
-- Covers all 40 required watchlist protocols and adds early protocols below the TVL floor.
+- Accounts for all 758 snapshot protocols and covers all 40 required watchlist protocols.
 - Keeps live-token protocols out of the pre-token ranking.
-- Uses one auditable valuation function based on TVL, category, seven-day growth, operating age, and staleness.
-- Separates modeled value from evidence confidence.
-- Adds a launch signal and explicit uncertainty range without pretending to predict issuance.
+- Learns an auditable ridge-regression valuation from live-token TVL, age, growth, and broad category peers.
+- Reports deterministic five-fold and time-ordered holdouts against a flat TVL-multiple baseline.
+- Estimates smoothed launch probability and probability-weighted expected value.
+- Prices each farm plan net of network fees and 4.25% annual opportunity-cost carry.
 - Offers high-conviction, momentum, and lean-capital shortlists.
 - Works entirely offline with no framework, package dependency, or network request.
 
@@ -30,13 +31,13 @@ Then open `http://localhost:4173/dashboard/`.
 
 ## Model
 
-The valuation function applies the same rules to every protocol:
+The fitted valuation applies the same published coefficients to every protocol:
 
 ```text
-implied value = TVL × 0.22 × category × growth × maturity × staleness
+log(implied value) = β0 + β1 log(TVL) + β2 log(age + 30) + β3 growth + category
 ```
 
-Growth is capped to limit one-week outliers. Category rules are broad and name-independent. Maturity and staleness use the recorded listing age with a documented fallback when age is unavailable. Confidence and launch signal are separate from the value ranking.
+Ridge regularization stabilizes the small broad-category effects. On the sealed snapshot, median five-fold error is 3.46× versus 5.99× for a flat TVL multiple; the time-ordered holdout is 4.23× versus 4.87×. These are comparative research estimates, not price forecasts.
 
 ## Safety
 

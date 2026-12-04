@@ -21,6 +21,8 @@
     if (n === null || n === undefined || !isFinite(n)) return 'n/a';
     return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
   }
+  function fmtProbability(n) { return (n * 100).toFixed(1) + '%'; }
+  function fmtPpm(n) { return n < 1000 ? n + ' ppm' : (n / 10000).toFixed(2) + '%'; }
   function fmtAge(days) {
     if (days === null || days === undefined) return 'unknown';
     if (days >= 365) return (days / 365).toFixed(1) + 'y';
@@ -29,12 +31,13 @@
   // The model in one function: the page recomputes a row from the snapshot figures and checks the
   // number board.json carries, so the page's code and the board's data are visibly the same arithmetic.
   function impliedOf(row, model) {
-    var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
-    var growthMult = 1 + (growth / 100) * model.growth_weight;
+    var fit = DATA.fitted_model;
+    var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d)) / 100;
     var age = row.age_days === null || row.age_days === undefined ? model.unknown_age_days : row.age_days;
-    var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-    var stale = 1 - Math.min(Math.max(0, age - model.stale_days) / model.stale_days, 1) * model.stale_discount;
-    return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * row.category_multiplier * growthMult * maturity * stale));
+    var groups = ['credit', 'yield', 'exchange', 'staking', 'infra', 'trading'];
+    var x = [1, Math.log(Math.max(1, row.tvl_usd)), Math.log(age + 30), growth].concat(groups.map(function (g) { return row.peer_group === g ? 1 : 0; }));
+    var logValue = x.reduce(function (sum, value, i) { return sum + value * fit.coefficients[i]; }, 0);
+    return Math.max(1, Math.round(Math.exp(Math.min(30, logValue))));
   }
 
   function el(tag, attrs) {
@@ -172,19 +175,18 @@
     return el('section', { class: 'hero' },
       el('p', { class: 'eyebrow', text: 'Pre-token decision radar / ' + DATA.as_of }),
       el('h1', { html: 'Price the signal. <em>Plan the proof.</em>' }),
-      el('p', { class: 'hero-copy', text: 'Every rank is a five-factor valuation from the sealed snapshot. Every protocol opens to a capital-capped, timed evidence plan with fees, risk triggers, and a clean exit.' }),
-      el('p', { class: 'snapshot-note', text: '● ' + DATA.board_size + ' pre-token protocols · ' + DATA.watchlist_size + '/' + DATA.watchlist_size + ' watchlist · offline and reproducible' })
+      el('p', { class: 'hero-copy', text: 'Live-token peers fit the valuation. Held-out tests challenge it. Launch odds turn value into expected value, and every farm verdict is net of fees plus 4.25% T-bill carry.' }),
+      el('p', { class: 'snapshot-note', text: '● ' + DATA.validation.anchor_count + ' live-token anchors · ' + DATA.universe.total + '/' + DATA.universe.total + ' protocols accounted · offline and reproducible' })
     );
   }
 
   function metrics() {
-    var strongest = DATA.rows.slice().sort(function (a, b) { return b.launch_score - a.launch_score; })[0];
-    var high = DATA.rows.filter(function (r) { return r.confidence_score >= 85; }).length;
+    var bestExpected = DATA.rows.slice().sort(function (a, b) { return b.expected_launch_value_usd - a.expected_launch_value_usd; })[0];
     return el('section', { class: 'metrics', 'aria-label': 'Radar summary' },
-      metric('Top implied value', fmtUsd(DATA.rows[0].implied_value_usd), DATA.rows[0].name, true),
-      metric('Top launch signal', strongest.launch_score + '/100', strongest.name),
-      metric('High-confidence rows', String(high), 'complete snapshot evidence'),
-      metric('Required coverage', DATA.watchlist_size + '/' + DATA.watchlist_size, 'every watchlist slug included')
+      metric('Top peer-fitted value', fmtUsd(DATA.rows[0].implied_value_usd), DATA.rows[0].name, true),
+      metric('Top expected value', fmtUsd(bestExpected.expected_launch_value_usd), fmtProbability(bestExpected.launch_probability) + ' launch odds'),
+      metric('5-fold held-out error', DATA.validation.five_fold_error_x.toFixed(2) + '×', 'flat baseline ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '×'),
+      metric('Universe integrity', DATA.universe.total + '/' + DATA.universe.total, DATA.board_size + ' ranked · ' + DATA.validation.anchor_count + ' anchors')
     );
   }
   function metric(label, value, note, signal) {
@@ -270,11 +272,11 @@
         el('td', null, el('div', { class: 'value-cell' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }),
-          el('small', { text: fmtUsd(r.value_low_usd) + '–' + fmtUsd(r.value_high_usd) + ' range' })
+          el('small', { text: fmtProbability(r.launch_probability) + ' odds · ' + fmtUsd(r.expected_launch_value_usd) + ' expected' })
         )),
         el('td', null, el('div', { class: 'plan-cell' },
-          el('b', { class: 'num', text: '$' + r.capital_usd + ' + $' + r.total_fee_budget_usd }),
-          el('small', { text: r.hold_days + ' days / capital + fees' })
+          el('b', { class: 'num', text: r.farm_verdict + ' · ' + fmtPpm(r.break_even_share_ppm) }),
+          el('small', { text: fmtUsd(r.total_drag_usd) + ' fees + carry / ' + r.hold_days + 'd' })
         )),
         el('td', null, el('div', { class: 'risk-cell' },
           el('span', { class: 'risk-level ' + r.risk_level, text: r.risk_level }),
@@ -286,15 +288,15 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Ranked by base implied value. Range shows uncertainty; launch signal scores readiness evidence separately.' }),
+          el('caption', { class: 'sub', text: 'Ranked by peer-fitted launch value. Odds produce expected value; FARM/THIN/SKIP is based on fee-and-carry break-even share.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
             sortHeader('signal', 'Launch signal'),
-            sortHeader('implied', 'Value / range'),
-            el('th', { scope: 'col', text: 'Farm envelope' }),
+            sortHeader('implied', 'Value / odds'),
+            el('th', { scope: 'col', text: 'Farm economics' }),
             el('th', { scope: 'col', text: 'Risk / flag' })
           )),
           tbody
@@ -330,10 +332,10 @@
     var m = DATA.model;
     return el('section', { class: 'panel model' }, el('div', { class: 'model-copy' },
       el('p', { class: 'eyebrow', text: 'Transparent model' }), el('h2', { text: 'A valuation you can audit' }),
-      el('p', { text: 'Every row uses the same snapshot-only function. Category factors reflect broad protocol economics, never hand-picked names. Confidence and launch signal remain separate from value.' })
+      el('p', { text: 'Ridge regression learns market-cap relationships from 119 live-token peers. Five-fold and time-ordered holdouts test unseen peers; category groups are broad and protocol names never enter the fit.' })
     ),
       el('div', { class: 'formula' },
-        'VALUE = TVL × ' + m.base_multiple + ' × CATEGORY × MOMENTUM × MATURITY × STALENESS\n\nCATEGORY = broad business-model factor (0.82–1.12)\nMOMENTUM = 1 + clamp(7d, ' + m.growth_floor + ', ' + m.growth_cap + ')% × ' + m.growth_weight + '\nMATURITY = ' + m.maturity_floor + ' + min(age, ' + m.maturity_days + 'd) / ' + m.maturity_days + ' × ' + m.maturity_range + '\nSTALENESS = up to −' + Math.round(m.stale_discount * 100) + '% after ' + m.stale_days + 'd without a token\nRANGE = base value ± evidence and volatility uncertainty'
+        'LOG(VALUE) = β0 + β1 LOG(TVL) + β2 LOG(AGE+30) + β3 GROWTH + CATEGORY\n\n5-FOLD = ' + DATA.validation.five_fold_error_x.toFixed(2) + '× median error vs ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '× flat baseline\nWALK-FORWARD = ' + DATA.validation.walk_forward_error_x.toFixed(2) + '× vs ' + DATA.validation.walk_forward_baseline_x.toFixed(2) + '× baseline\nEXPECTED VALUE = fitted launch value × peer launch odds\nFARM DRAG = network fees + capital × ' + (m.carry_rate * 100).toFixed(2) + '% × hold/365\nUNIVERSE = ' + DATA.universe.ranked_pre_token + ' ranked + ' + DATA.universe.live_token_anchors + ' anchors + ' + DATA.universe.set_aside + ' set aside + ' + DATA.universe.other_pre_token + ' other = ' + DATA.universe.total
       )
     );
   }
@@ -360,23 +362,23 @@
     body.appendChild(el('section', { class: 'detail-section decision' },
       el('h3', { text: 'Decision brief' }),
       el('div', { class: 'decision-grid' },
-        el('div', { class: 'decision-primary' }, el('span', { text: 'Base implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }), el('small', { text: fmtUsd(row.value_low_usd) + '–' + fmtUsd(row.value_high_usd) + ' uncertainty range' })),
-        el('div', null, el('span', { text: 'Launch signal' }), el('b', { class: 'num', text: row.launch_score + '/100' }), el('small', { text: row.confidence_score + '/100 evidence confidence' })),
-        el('div', null, el('span', { text: 'Farm envelope' }), el('b', { class: 'num', text: '$' + row.capital_usd + ' + $' + row.total_fee_budget_usd }), el('small', { text: row.hold_days + ' days / capital + planned fees' })),
-        el('div', null, el('span', { text: 'Risk level' }), el('b', { class: 'risk-word ' + row.risk_level, text: row.risk_level }), el('small', { text: row.risk_flags.length + ' snapshot flag' + (row.risk_flags.length === 1 ? '' : 's') }))
+        el('div', { class: 'decision-primary' }, el('span', { text: 'Peer-fitted launch value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }), el('small', { text: row.peer_group + ' peer group · ' + fmtUsd(row.value_low_usd) + '–' + fmtUsd(row.value_high_usd) })),
+        el('div', null, el('span', { text: 'Launch odds / expected' }), el('b', { class: 'num', text: fmtProbability(row.launch_probability) }), el('small', { text: fmtUsd(row.expected_launch_value_usd) + ' probability-weighted value' })),
+        el('div', null, el('span', { text: 'Farm verdict' }), el('b', { class: 'num', text: row.farm_verdict }), el('small', { text: fmtPpm(row.break_even_share_ppm) + ' break-even allocation share' })),
+        el('div', null, el('span', { text: 'Fee + carry drag' }), el('b', { class: 'num', text: fmtUsd(row.total_drag_usd) }), el('small', { text: '$' + row.total_fee_budget_usd + ' fees + $' + row.carry_cost_usd.toFixed(2) + ' T-bill carry' }))
       )
     ));
     body.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Model evidence' }),
       el('div', { class: 'equation factor-grid' },
         el('div', null, el('span', { text: 'Snapshot TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
-        el('div', null, el('span', { text: '7d momentum' }), el('b', { class: 'num', text: fmtPct(row.change_7d) + ' / ×' + row.growth_multiplier })),
-        el('div', null, el('span', { text: 'Tokenless age' }), el('b', { class: 'num', text: fmtAge(row.age_days) + ' / ×' + row.maturity_multiplier })),
-        el('div', null, el('span', { text: 'Category factor' }), el('b', { class: 'num', text: '×' + row.category_multiplier })),
-        el('div', null, el('span', { text: 'Staleness factor' }), el('b', { class: 'num', text: '×' + row.staleness_multiplier })),
+        el('div', null, el('span', { text: '7d momentum' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
+        el('div', null, el('span', { text: 'Tokenless age' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
+        el('div', null, el('span', { text: 'Peer group' }), el('b', { class: 'num', text: row.peer_group })),
+        el('div', null, el('span', { text: 'Held-out test' }), el('b', { class: 'num', text: DATA.validation.five_fold_error_x.toFixed(2) + '× vs ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '×' })),
         el('div', null, el('span', { text: 'Recomputed value' }), el('b', { class: 'num', text: fmtUsd(impliedOf(row, DATA.model)) }))
       ),
-      el('p', { class: 'sub proof-note', text: 'Integrity check: the page recomputes the same ' + fmtUsd(row.implied_value_usd) + ' carried by board.json. The range expands when evidence is missing or weekly change is volatile; it is not a price forecast.' })
+      el('p', { class: 'sub proof-note', text: 'Integrity check: the page recomputes the same ' + fmtUsd(row.implied_value_usd) + ' carried by board.json from published coefficients. Launch odds are smoothed live-token prevalence among category-and-scale peers, discounted for tokenless age.' })
     ));
     body.appendChild(el('section', { class: 'detail-section compact-section' }, el('h3', { text: 'Risk flags' }),
       el('div', { class: 'risk-list' }, (row.risk_flags.length ? row.risk_flags : ['No primary data flag']).map(function (x) { return el('span', { class: 'risk', text: x }); }))

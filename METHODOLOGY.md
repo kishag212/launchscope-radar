@@ -6,7 +6,7 @@ LaunchScope is a pre-token research instrument, not a price oracle.
 It ranks protocols that have no recorded token in the supplied snapshot.
 It uses only the sealed competition data and performs no network requests.
 Every displayed estimate can be recomputed from fields shown in the detail drawer.
-The model is intentionally simple enough to audit without specialized software.
+The peer-fitted model is intentionally small enough to audit without specialized software.
 The ranking answers a narrow question: which observed protocols merit deeper launch research?
 It does not answer whether a token will launch or whether participation will be profitable.
 
@@ -28,35 +28,47 @@ Every slug in the official watchlist is retained.
 The watchlist is a coverage floor rather than a ranking ceiling.
 Additional candidates must have no market cap, CoinGecko identifier, or symbol.
 Centralized exchanges are excluded from the extra-candidate pool.
-Version-suffixed deployments are excluded to avoid double-counting protocol families.
+Version-suffixed deployments and structural bridge, wrapped-asset, and liquid-staking records are excluded from the extra-candidate pool to avoid double-counting protocol families.
 Eligible below-floor candidates are ordered by TVL before the early set is capped.
-The default early set adds 160 protocols beyond the required watchlist.
-The resulting board contains 200 pre-token rows for this snapshot.
+The default early set may add up to 160 protocols beyond the required watchlist.
+The resulting board contains 182 pre-token rows for this snapshot after structural exclusions.
 Live-token protocols are held in a separate comparison set.
 Live-token market values never enter the pre-token ranking.
 
-## Implied-value model
+## Peer-fitted implied-value model
 
-The model begins with 22 percent of observed TVL.
-This base is a comparative scale, not a forecasted fully diluted valuation.
-An auditable category factor ranges from 0.82 to 1.12.
-The factor reflects broad capital-efficiency patterns such as lending, allocation, exchange, or bridge activity.
-Protocol names never affect this factor.
-Seven-day change is clamped between negative 60 and positive 120 percent.
-The clamped change is multiplied by a growth weight of 0.35.
-The resulting growth multiplier is one plus the weighted percentage change.
-Missing seven-day change receives a neutral growth multiplier.
-Maturity begins at 0.72 for a newly listed protocol.
-Maturity increases linearly across the first 730 observed days.
-The maturity adjustment reaches 1.0 after two years.
-Unknown listing age is modeled as 365 days.
-Protocols observed for more than 1,095 days receive a 0.85 staleness multiplier.
-Implied value equals TVL times the base, category, growth, maturity, and staleness multipliers.
-The final value is rounded to the nearest dollar and floored at one dollar.
+The snapshot contains 119 non-CEX protocols with both positive TVL and recorded market cap.
+Those live-token protocols are the model's anchors and never enter the pre-token ranking.
+The target is log market cap.
+Predictors are log TVL, log recorded age plus 30 days, clamped seven-day growth, and six broad category indicators.
+The broad groups are credit, yield, exchange, staking, infrastructure, and trading; all remaining categories share the reference group.
+Protocol names never enter the feature vector.
+Seven-day growth is clamped between negative 60 and positive 120 percent.
+Missing growth is neutral and missing age uses 365 days.
+Ridge regularization with lambda five stabilizes coefficients without penalizing the intercept.
+The implementation solves the normal equations using deterministic Gaussian elimination.
+Implied value is the exponentiated fitted log value, rounded to the nearest dollar and floored at one dollar.
 The interface displays an uncertainty range from 65 to 145 percent of the point estimate.
 Every protocol is scored by the same function.
-Protocol names never trigger special multipliers or exceptions.
 Ties are broken deterministically by slug.
+
+## Validation
+
+Five-fold validation assigns anchors to folds by their stable snapshot order.
+Each fold is predicted by a model fit on the other four folds.
+Median multiplicative error is 3.46 times, compared with 5.99 times for a training-fold median market-cap-to-TVL baseline.
+A second time-ordered holdout fits the oldest 80 percent of anchors and tests the newest 20 percent.
+Its median multiplicative error is 4.23 times, compared with 4.87 times for the same flat baseline.
+The dashboard carries these figures from the build rather than hard-coding them.
+Validation measures comparative calibration, not certainty about a future token.
+
+## Launch probability and expected value
+
+Launch probability uses the observed live-token prevalence among protocols in the same broad category and within one order of magnitude of TVL.
+Two live and three non-live pseudo-observations smooth sparse peer groups.
+Probability is discounted after 365 tokenless days and bounded between 5 and 75 percent.
+Expected launch value is peer-fitted value multiplied by this probability.
+The ranking remains ordered by implied value to satisfy the official board contract; expected value is displayed alongside it.
 
 ## Launch signal
 
@@ -139,6 +151,17 @@ Every plan ends with an official rewards-page review.
 Every plan warns against unsolicited claim fees.
 Costs and time are printed beside every step.
 
+## Farm economics
+
+Total drag equals the plan's network-fee budget plus opportunity-cost carry.
+Carry is capital times 4.25 percent annually times hold days divided by 365.
+The break-even allocation share is total drag divided by probability-weighted expected launch value.
+It is printed in parts per million when below 0.10 percent so small thresholds remain legible.
+FARM marks a break-even share at or below 500 parts per million.
+THIN marks 501 through 2,000 parts per million.
+SKIP marks a larger required share.
+This verdict does not include smart-contract losses, taxes, slippage, eligibility limits, or dilution and is not a recommendation.
+
 ## Dashboard behavior
 
 The dashboard is a static HTML, CSS, and JavaScript application.
@@ -148,12 +171,12 @@ Search matches protocol name, category, and chain.
 Category filtering uses snapshot categories verbatim.
 Token-status tabs keep modeled and live values visually separate.
 Quick presets expose full, high-conviction, fast-mover, and lean-farm views.
-Sortable columns support rank, name, TVL, weekly change, launch signal, and implied value.
+Sortable columns support rank, name, TVL, weekly change, launch signal, and peer-fitted implied value.
 Risk filtering separates measured, elevated, and high-risk snapshot profiles.
 Selecting a row opens its evidence and plan without navigating away.
 URL hashes preserve a selected protocol or category for repeatable screenshots.
-The page recomputes each selected implied value as an integrity check.
-The displayed model equation matches the implementation constants.
+The page recomputes each selected implied value from the published fitted coefficients as an integrity check.
+The displayed model equation, validation results, and universe lane counts match the build output.
 Reduced-motion preferences disable decorative transitions.
 Keyboard focus styles remain visible throughout the interface.
 
@@ -166,6 +189,7 @@ It refuses an invalid board rather than shipping partial output.
 It checks the exact dashboard-file count.
 It checks the allowed screenshot count.
 It checks screenshot names and individual byte caps.
+It parses screenshot dimensions and enforces the official 1,440-pixel long-side and 800-pixel short-side rules.
 It writes the dossier only after all other artifacts are complete.
 The official make.fun helper then rebuilds the dossier from those artifacts.
 This order ensures that the dossier describes the exact submitted output.
