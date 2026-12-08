@@ -10,8 +10,8 @@
 //
 //   log(value) = intercept + b1 log(TVL) + b2 log(age+30) + b3 growth + category
 //
-// Ridge regression fits the coefficients, five-fold and time-ordered holdouts test them, and no protocol
-// name is ever a feature. Launch probability and fee-plus-carry economics remain visibly separate.
+// Ridge regression fits value; a separate logistic model fits launch odds. Five-fold and time-ordered
+// holdouts test both, no protocol name is ever a feature, and fee-plus-carry economics stay separate.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -54,7 +54,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'launchscope-4 peer-fit';
+export const MODEL_VERSION = 'launchscope-5 dual-fit';
 
 const PEER_GROUPS = ['credit', 'yield', 'exchange', 'staking', 'infra', 'trading'] as const;
 type PeerGroup = typeof PEER_GROUPS[number] | 'other';
@@ -71,6 +71,21 @@ export interface ValidationSummary {
   five_fold_baseline_x: number;
   walk_forward_error_x: number;
   walk_forward_baseline_x: number;
+  odds_sample_count: number;
+  odds_live_count: number;
+  odds_brier: number;
+  odds_baseline_brier: number;
+  odds_auc: number;
+  odds_walk_forward_brier: number;
+  odds_walk_forward_auc: number;
+}
+
+export interface FittedOddsModel {
+  coefficients: number[];
+  feature_names: string[];
+  categories: string[];
+  sample_count: number;
+  live_count: number;
 }
 
 export interface UniverseSummary {
@@ -175,6 +190,7 @@ export interface RadarData {
   floor_usd: number;
   model: ModelConstants;
   fitted_model: FittedModel;
+  fitted_odds: FittedOddsModel;
   validation: ValidationSummary;
   universe: UniverseSummary;
   model_version: string;
@@ -313,12 +329,135 @@ export function validatePeerModel(snapshot: Snapshot, model: ModelConstants = MO
   const cut = Math.floor(ordered.length * 0.8);
   const train = ordered.slice(0, cut);
   const test = ordered.slice(cut);
+  const odds = validateOddsModel(snapshot, model);
   return {
     anchor_count: anchors.length,
     five_fold_error_x: round2(median(folds)),
     five_fold_baseline_x: round2(median(baselines)),
     walk_forward_error_x: round2(factorError(test, snapshot, fitPeerModel(snapshot, train, model), model)),
     walk_forward_baseline_x: round2(baselineError(train, test)),
+    ...odds,
+  };
+}
+
+function oddsRows(snapshot: Snapshot): SnapshotProtocol[] {
+  return snapshot.protocols.filter((p) => p.category !== 'CEX' && p.tvl_usd > 0 && (!isPreToken(p) || isRankable(p)));
+}
+
+const ODDS_CHAINS = ['ethereum', 'solana', 'base', 'arbitrum', 'bitcoin', 'bsc', 'polygon', 'avalanche', 'cosmos'] as const;
+
+function oddsCategories(snapshot: Snapshot): string[] {
+  const counts = new Map<string, number>();
+  for (const p of oddsRows(snapshot)) {
+    const category = (p.category ?? 'Other').toLowerCase();
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  return [...counts.entries()].filter(([, count]) => count >= 4).map(([category]) => category).sort();
+}
+
+function oddsFeatures(protocol: SnapshotProtocol, snapshot: Snapshot, model: ModelConstants, categories: string[]): number[] {
+  const age = ageDays(snapshot.as_of, protocol.listed_at) ?? model.unknown_age_days;
+  const growth = Math.min(model.growth_cap, Math.max(model.growth_floor, finite(protocol.change_7d, 0))) / 100;
+  const category = (protocol.category ?? 'Other').toLowerCase();
+  const chains = protocol.chains.map((chain) => chain.toLowerCase());
+  return [
+    1,
+    (Math.log(Math.max(1, protocol.tvl_usd)) - Math.log(50_000_000)) / 4,
+    (Math.log(age + 30) - Math.log(395)) / 3,
+    growth,
+    Math.min(5, protocol.chains.length) / 5,
+    protocol.change_7d === null ? 1 : 0,
+    protocol.listed_at === null ? 1 : 0,
+    ...categories.map((name) => category === name ? 1 : 0),
+    ...ODDS_CHAINS.map((name) => chains.some((chain) => chain.includes(name)) ? 1 : 0),
+  ];
+}
+
+const sigmoid = (n: number): number => 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, n))));
+
+function fitOddsModel(snapshot: Snapshot, rows: SnapshotProtocol[] = oddsRows(snapshot), model: ModelConstants = MODEL): FittedOddsModel {
+  const categories = oddsCategories(snapshot);
+  const featureNames = ['intercept', 'log_tvl', 'log_age_plus_30', 'growth_7d', 'chain_count', 'growth_missing', 'age_missing', ...categories.map((name) => `category:${name}`), ...ODDS_CHAINS.map((name) => `chain:${name}`)];
+  const width = featureNames.length;
+  const coefficients = Array<number>(width).fill(0);
+  const rate = 0.24;
+  const regularization = 0.25;
+  for (let step = 0; step < 900; step++) {
+    const gradient = Array<number>(width).fill(0);
+    for (const protocol of rows) {
+      const x = oddsFeatures(protocol, snapshot, model, categories);
+      const y = (protocol.mcap_usd ?? 0) > 0 ? 1 : 0;
+      const prediction = sigmoid(x.reduce((sum, value, i) => sum + value * coefficients[i]!, 0));
+      for (let i = 0; i < width; i++) gradient[i] += (prediction - y) * x[i]!;
+    }
+    for (let i = 0; i < width; i++) {
+      const penalty = i === 0 ? 0 : regularization * coefficients[i]!;
+      coefficients[i] -= rate * (gradient[i]! / Math.max(1, rows.length) + penalty / Math.max(1, rows.length));
+    }
+  }
+  return {
+    coefficients: coefficients.map(round4),
+    feature_names: featureNames,
+    categories,
+    sample_count: rows.length,
+    live_count: rows.filter((p) => (p.mcap_usd ?? 0) > 0).length,
+  };
+}
+
+function predictOdds(protocol: SnapshotProtocol, snapshot: Snapshot, fitted: FittedOddsModel, model: ModelConstants): number {
+  const x = oddsFeatures(protocol, snapshot, model, fitted.categories);
+  return Math.min(0.95, Math.max(0.02, sigmoid(x.reduce((sum, value, i) => sum + value * fitted.coefficients[i]!, 0))));
+}
+
+function brier(labels: number[], predictions: number[]): number {
+  return labels.reduce((sum, label, i) => sum + (predictions[i]! - label) ** 2, 0) / Math.max(1, labels.length);
+}
+
+function auc(labels: number[], predictions: number[]): number {
+  let wins = 0;
+  let pairs = 0;
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] !== 1) continue;
+    for (let j = 0; j < labels.length; j++) {
+      if (labels[j] !== 0) continue;
+      pairs++;
+      wins += predictions[i]! > predictions[j]! ? 1 : predictions[i] === predictions[j] ? 0.5 : 0;
+    }
+  }
+  return pairs === 0 ? 0.5 : wins / pairs;
+}
+
+function validateOddsModel(snapshot: Snapshot, model: ModelConstants): Pick<ValidationSummary, 'odds_sample_count' | 'odds_live_count' | 'odds_brier' | 'odds_baseline_brier' | 'odds_auc' | 'odds_walk_forward_brier' | 'odds_walk_forward_auc'> {
+  const rows = oddsRows(snapshot).slice().sort((a, b) => a.slug.localeCompare(b.slug));
+  const labels = rows.map((p) => (p.mcap_usd ?? 0) > 0 ? 1 : 0);
+  const predictions = Array<number>(rows.length).fill(0);
+  const baselines = Array<number>(rows.length).fill(0);
+  for (let fold = 0; fold < 5; fold++) {
+    const train = rows.filter((_, i) => i % 5 !== fold);
+    const fitted = fitOddsModel(snapshot, train, model);
+    const prior = train.filter((p) => (p.mcap_usd ?? 0) > 0).length / Math.max(1, train.length);
+    rows.forEach((p, i) => {
+      if (i % 5 === fold) {
+        predictions[i] = predictOdds(p, snapshot, fitted, model);
+        baselines[i] = prior;
+      }
+    });
+  }
+  const ordered = rows.slice().sort((a, b) => Date.parse(a.listed_at ?? '1970-01-01') - Date.parse(b.listed_at ?? '1970-01-01'));
+  const cut = Math.max(1, Math.floor(ordered.length * 0.8));
+  const train = ordered.slice(0, cut);
+  const test = ordered.slice(cut);
+  const forwardModel = fitOddsModel(snapshot, train, model);
+  const forwardLabels = test.map((p) => (p.mcap_usd ?? 0) > 0 ? 1 : 0);
+  const forwardPredictions = test.map((p) => predictOdds(p, snapshot, forwardModel, model));
+  return {
+    odds_sample_count: rows.length,
+    odds_live_count: labels.reduce((sum, label) => sum + label, 0),
+    odds_brier: round4(brier(labels, predictions)),
+    odds_baseline_brier: round4(brier(labels, baselines)),
+    odds_auc: round4(auc(labels, predictions)),
+    odds_walk_forward_brier: round4(brier(forwardLabels, forwardPredictions)),
+    odds_walk_forward_auc: round4(auc(forwardLabels, forwardPredictions)),
   };
 }
 
@@ -479,6 +618,7 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   if (c.includes('staking') || c.includes('restak')) return `ENTER — stake 80% of the $${capital} budget through ${name} on ${chain}, retain 20% liquid, and record the receipt-token balance without adding leverage.`;
   if (c.includes('perpetual') || c.includes('derivative')) return `ENTER — deposit 50% of the $${capital} budget as margin on ${name}, trade a hedged position below 25% notional, close it in the same session, and leave the remaining margin deposited.`;
   if (c.includes('prediction')) return `ENTER — fund ${name} with 50% of the $${capital} budget, place one position capped at 10%, and keep the remainder liquid for exit.`;
+  if (c.includes('payment')) return `ENTER — fund a dedicated ${name} wallet or channel with at most 20% of the $${capital} budget on ${chain}, complete three small payments to distinct destinations, and retain the remaining 80% for fees and exit.`;
   if (c.includes('curator') || c.includes('allocator')) return `ENTER — deposit 80% of the $${capital} budget into ${name}'s largest stable-asset vault on ${chain}, retain 20% liquid, and record the vault-share balance.`;
   if (c.includes('stable')) return `ENTER — mint or deposit 80% of the $${capital} budget through ${name} on ${chain}, complete one small redemption, and retain 20% for exit.`;
   if (c.includes('rwa')) return `ENTER — confirm official eligibility first, then place at most 80% of the $${capital} budget in ${name}'s lowest-duration yield asset on ${chain}; never bypass access or identity checks.`;
@@ -500,7 +640,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const action = actionFor(p, capital, chain);
   return [
     {
-      text: `VERIFY — open ${p.name}'s official documentation, match the ${chain} chain ID and contract address, review withdrawal terms, and save those facts in the activity log before connecting a dedicated wallet.`,
+      text: `VERIFY — open ${p.name}'s official documentation, match the ${chain} network and official app or contract address when applicable, review withdrawal terms, and save those facts in the activity log before connecting a dedicated wallet.`,
       cost: '$0; do not sign or fund yet',
       time: '15 minutes once before entry',
     },
@@ -564,22 +704,8 @@ function riskLevelFor(p: SnapshotProtocol, age: number | null, flags: string[]):
   return 'measured';
 }
 
-function launchProbabilityFor(p: SnapshotProtocol, age: number | null, snapshot: Snapshot): number {
-  const group = peerGroup(p.category);
-  const peers = snapshot.protocols.filter((candidate) =>
-    candidate.category !== 'CEX' &&
-    peerGroup(candidate.category) === group &&
-    candidate.tvl_usd >= p.tvl_usd / 10 &&
-    candidate.tvl_usd <= p.tvl_usd * 10
-  );
-  const live = peers.filter((candidate) => (candidate.mcap_usd ?? 0) > 0).length;
-  const prevalence = (live + 2) / (peers.length + 5);
-  const ageDiscount = Math.exp(-Math.max(0, (age ?? MODEL.unknown_age_days) - 365) / 2_500);
-  return Math.min(0.75, Math.max(0.05, prevalence * ageDiscount));
-}
-
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
-export function radarRow(row: BoardRow, snapshot: Snapshot, watchlist: Set<string> = new Set()): RadarRow {
+export function radarRow(row: BoardRow, snapshot: Snapshot, fittedOdds: FittedOddsModel, watchlist: Set<string> = new Set()): RadarRow {
   const protocol: SnapshotProtocol = {
     slug: row.slug, name: row.name, category: row.category, chains: row.chains,
     tvl_usd: row.tvl_usd, change_7d: row.change_7d, mcap_usd: row.mcap_usd,
@@ -592,13 +718,14 @@ export function radarRow(row: BoardRow, snapshot: Snapshot, watchlist: Set<strin
   const weeklyCost = weeklyCostFor(protocol);
   const holdDays = holdDaysFor(row.age_days);
   const launchScore = launchScoreFor(row, confidence);
-  const launchProbability = launchProbabilityFor(protocol, row.age_days, snapshot);
+  const launchProbability = predictOdds(protocol, snapshot, fittedOdds, MODEL);
   const expectedValue = Math.round(row.implied_value_usd * launchProbability);
   const totalFees = weeklyCost * (Math.ceil(holdDays / 7) + 2);
   const carryCost = capitalFor(protocol) * MODEL.carry_rate * holdDays / 365;
   const totalDrag = totalFees + carryCost;
   const breakEvenPpm = Math.max(1, Math.round((totalDrag / Math.max(1, expectedValue)) * 1_000_000));
-  const verdict: 'FARM' | 'THIN' | 'SKIP' = breakEvenPpm <= 500 ? 'FARM' : breakEvenPpm <= 2_000 ? 'THIN' : 'SKIP';
+  const needsParticipationProof = /(payment|chain|infrastructure)/i.test(protocol.category ?? '');
+  const verdict: 'FARM' | 'THIN' | 'SKIP' = breakEvenPpm > 2_000 ? 'SKIP' : needsParticipationProof ? 'THIN' : breakEvenPpm <= 500 ? 'FARM' : 'THIN';
   return {
     rank: row.rank,
     slug: row.slug,
@@ -639,6 +766,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const fitted = fitPeerModel(snapshot, liveAnchors(snapshot), model);
+  const fittedOdds = fitOddsModel(snapshot, oddsRows(snapshot), model);
   const validation = validatePeerModel(snapshot, model);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const watchlist = new Set(snapshot.watchlist);
@@ -653,6 +781,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     floor_usd: snapshot.floor_usd,
     model,
     fitted_model: fitted,
+    fitted_odds: fittedOdds,
     validation,
     universe: {
       total: snapshot.protocols.length,
@@ -666,7 +795,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
-    rows: board.map((row) => radarRow(row, snapshot, watchlist)),
+    rows: board.map((row) => radarRow(row, snapshot, fittedOdds, watchlist)),
     live,
   };
   return { board, radar };

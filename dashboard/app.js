@@ -82,6 +82,7 @@
     if (c.indexOf('staking') >= 0 || c.indexOf('restak') >= 0) return 'ENTER — stake 80% of the $' + capital + ' budget through ' + name + ' on ' + chain + ', retain 20% liquid, and record the receipt-token balance.';
     if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0) return 'ENTER — deposit 50% of the $' + capital + ' budget as margin on ' + name + ', trade below 25% notional, close the hedge, and leave the margin deposited.';
     if (c.indexOf('prediction') >= 0) return 'ENTER — fund ' + name + ' with 50% of the $' + capital + ' budget, place one position capped at 10%, and retain the rest for exit.';
+    if (c.indexOf('payment') >= 0) return 'ENTER — fund a dedicated ' + name + ' wallet or channel with at most 20% of the $' + capital + ' budget on ' + chain + ', complete three small payments to distinct destinations, and retain 80% for fees and exit.';
     if (c.indexOf('curator') >= 0 || c.indexOf('allocator') >= 0) return 'ENTER — deposit 80% of the $' + capital + ' budget into ' + name + "'s largest stable-asset vault on " + chain + ', retain 20% liquid, and record the shares.';
     if (c.indexOf('stable') >= 0) return 'ENTER — mint or deposit 80% of the $' + capital + ' budget through ' + name + ' on ' + chain + ', complete one small redemption, and retain 20% for exit.';
     if (c.indexOf('rwa') >= 0) return 'ENTER — confirm official eligibility first, then place at most 80% of the $' + capital + ' budget in ' + name + "'s lowest-duration yield asset; never bypass access checks.";
@@ -102,7 +103,7 @@
     var weeks = Math.ceil(hold / 7);
     var totalFees = p.total_fee_budget_usd || weekly * (weeks + 2);
     return [
-      { text: 'VERIFY — open ' + p.name + "'s official documentation, match the " + chain + ' chain ID and contract address, review withdrawal terms, and save those facts before connecting a dedicated wallet.', cost: '$0; do not sign or fund yet', time: '15 minutes once before entry' },
+      { text: 'VERIFY — open ' + p.name + "'s official documentation, match the " + chain + ' network and official app or contract address when applicable, review withdrawal terms, and save those facts before connecting a dedicated wallet.', cost: '$0; do not sign or fund yet', time: '15 minutes once before entry' },
       { text: actionFor(p, capital, chain), cost: '$' + capital + ' working-capital cap plus about $' + weekly + ' network cost', time: '20 minutes to execute, confirm, and log' },
       { text: 'PROVE ACTIVITY — once each week, change the position by 5% using the same category action, then log the transaction hash, balances, fee, points, and governance action.', cost: 'about $' + weekly + ' each week; $' + (weekly * weeks) + ' across ' + weeks + ' checks', time: '12 minutes weekly for ' + weeks + ' weeks' },
       { text: 'CONTROL RISK — cap exposure at $' + capital + '; exit if value falls 8%, withdrawals pause, an incident is reported, or the verified contract changes.', cost: 'reserve $' + weekly + ' for emergency exit', time: '3 minutes to configure, then review weekly' },
@@ -174,18 +175,18 @@
   function lede() {
     return el('section', { class: 'hero' },
       el('p', { class: 'eyebrow', text: 'Pre-token decision radar / ' + DATA.as_of }),
-      el('h1', { html: 'Price the signal. <em>Plan the proof.</em>' }),
-      el('p', { class: 'hero-copy', text: 'Live-token peers fit the valuation. Held-out tests challenge it. Launch odds turn value into expected value, and every farm verdict is net of fees plus 4.25% T-bill carry.' }),
-      el('p', { class: 'snapshot-note', text: '● ' + DATA.validation.anchor_count + ' live-token anchors · ' + DATA.universe.total + '/' + DATA.universe.total + ' protocols accounted · offline and reproducible' })
+      el('h1', { html: 'Rank the launch. <em>Price the farm.</em>' }),
+      el('p', { class: 'hero-copy', text: 'Two blind-tested models separate value from launch odds. Expected value then meets fees, T-bill carry and a bounded exit plan—so every FARM verdict has a visible break-even.' }),
+      el('p', { class: 'snapshot-note', text: '● ' + DATA.validation.anchor_count + ' value anchors · ' + DATA.validation.odds_sample_count + ' odds observations · ' + DATA.universe.total + '/' + DATA.universe.total + ' accounted · offline and reproducible' })
     );
   }
 
   function metrics() {
     var bestExpected = DATA.rows.slice().sort(function (a, b) { return b.expected_launch_value_usd - a.expected_launch_value_usd; })[0];
     return el('section', { class: 'metrics', 'aria-label': 'Radar summary' },
-      metric('Top peer-fitted value', fmtUsd(DATA.rows[0].implied_value_usd), DATA.rows[0].name, true),
-      metric('Top expected value', fmtUsd(bestExpected.expected_launch_value_usd), fmtProbability(bestExpected.launch_probability) + ' launch odds'),
-      metric('5-fold held-out error', DATA.validation.five_fold_error_x.toFixed(2) + '×', 'flat baseline ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '×'),
+      metric('Top expected value', fmtUsd(bestExpected.expected_launch_value_usd), bestExpected.name + ' · ' + fmtProbability(bestExpected.launch_probability) + ' odds', true),
+      metric('Value · 5-fold blind', DATA.validation.five_fold_error_x.toFixed(2) + '×', 'beats flat TVL ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '×'),
+      metric('Odds · forward blind', DATA.validation.odds_walk_forward_auc.toFixed(2), 'AUC · Brier ' + DATA.validation.odds_walk_forward_brier.toFixed(3)),
       metric('Universe integrity', DATA.universe.total + '/' + DATA.universe.total, DATA.board_size + ' ranked · ' + DATA.validation.anchor_count + ' anchors')
     );
   }
@@ -332,10 +333,10 @@
     var m = DATA.model;
     return el('section', { class: 'panel model' }, el('div', { class: 'model-copy' },
       el('p', { class: 'eyebrow', text: 'Transparent model' }), el('h2', { text: 'A valuation you can audit' }),
-      el('p', { text: 'Ridge regression learns market-cap relationships from 119 live-token peers. Five-fold and time-ordered holdouts test unseen peers; category groups are broad and protocol names never enter the fit.' })
+      el('p', { text: 'One ridge model prices launch value; a separate logistic model estimates token odds from TVL, age, momentum, category and chain signals. Five-fold and time-ordered holdouts test unseen protocols; names never enter either fit.' })
     ),
       el('div', { class: 'formula' },
-        'LOG(VALUE) = β0 + β1 LOG(TVL) + β2 LOG(AGE+30) + β3 GROWTH + CATEGORY\n\n5-FOLD = ' + DATA.validation.five_fold_error_x.toFixed(2) + '× median error vs ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '× flat baseline\nWALK-FORWARD = ' + DATA.validation.walk_forward_error_x.toFixed(2) + '× vs ' + DATA.validation.walk_forward_baseline_x.toFixed(2) + '× baseline\nEXPECTED VALUE = fitted launch value × peer launch odds\nFARM DRAG = network fees + capital × ' + (m.carry_rate * 100).toFixed(2) + '% × hold/365\nUNIVERSE = ' + DATA.universe.ranked_pre_token + ' ranked + ' + DATA.universe.live_token_anchors + ' anchors + ' + DATA.universe.set_aside + ' set aside + ' + DATA.universe.other_pre_token + ' other = ' + DATA.universe.total
+        'VALUE = ridge[LOG(TVL), LOG(AGE+30), GROWTH, PEER GROUP]\nVALUE 5-FOLD = ' + DATA.validation.five_fold_error_x.toFixed(2) + '× median error vs ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '× flat baseline\nVALUE FORWARD = ' + DATA.validation.walk_forward_error_x.toFixed(2) + '× vs ' + DATA.validation.walk_forward_baseline_x.toFixed(2) + '× baseline\n\nODDS = logistic[TVL, AGE, GROWTH, CATEGORY, CHAINS]\nODDS 5-FOLD = AUC ' + DATA.validation.odds_auc.toFixed(3) + ' · Brier ' + DATA.validation.odds_brier.toFixed(3) + ' vs ' + DATA.validation.odds_baseline_brier.toFixed(3) + ' prevalence\nODDS FORWARD = AUC ' + DATA.validation.odds_walk_forward_auc.toFixed(3) + ' · Brier ' + DATA.validation.odds_walk_forward_brier.toFixed(3) + '\n\nEXPECTED VALUE = fitted launch value × fitted launch odds\nFARM DRAG = network fees + capital × ' + (m.carry_rate * 100).toFixed(2) + '% × hold/365\nUNIVERSE = ' + DATA.universe.ranked_pre_token + ' ranked + ' + DATA.universe.live_token_anchors + ' anchors + ' + DATA.universe.set_aside + ' set aside + ' + DATA.universe.other_pre_token + ' other = ' + DATA.universe.total
       )
     );
   }
@@ -378,7 +379,7 @@
         el('div', null, el('span', { text: 'Held-out test' }), el('b', { class: 'num', text: DATA.validation.five_fold_error_x.toFixed(2) + '× vs ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '×' })),
         el('div', null, el('span', { text: 'Recomputed value' }), el('b', { class: 'num', text: fmtUsd(impliedOf(row, DATA.model)) }))
       ),
-      el('p', { class: 'sub proof-note', text: 'Integrity check: the page recomputes the same ' + fmtUsd(row.implied_value_usd) + ' carried by board.json from published coefficients. Launch odds are smoothed live-token prevalence among category-and-scale peers, discounted for tokenless age.' })
+      el('p', { class: 'sub proof-note', text: 'Integrity check: the page recomputes the same ' + fmtUsd(row.implied_value_usd) + ' carried by board.json from published coefficients. Launch odds come from the separately fitted logistic model; its five-fold Brier is ' + DATA.validation.odds_brier.toFixed(3) + ' versus ' + DATA.validation.odds_baseline_brier.toFixed(3) + ' for the prevalence baseline, and its forward AUC is ' + DATA.validation.odds_walk_forward_auc.toFixed(3) + '.' })
     ));
     body.appendChild(el('section', { class: 'detail-section compact-section' }, el('h3', { text: 'Risk flags' }),
       el('div', { class: 'risk-list' }, (row.risk_flags.length ? row.risk_flags : ['No primary data flag']).map(function (x) { return el('span', { class: 'risk', text: x }); }))

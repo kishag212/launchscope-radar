@@ -48,7 +48,7 @@ Missing growth is neutral and missing age uses 365 days.
 Ridge regularization with lambda five stabilizes coefficients without penalizing the intercept.
 The implementation solves the normal equations using deterministic Gaussian elimination.
 Implied value is the exponentiated fitted log value, rounded to the nearest dollar and floored at one dollar.
-The interface displays an uncertainty range from 65 to 145 percent of the point estimate.
+The interface displays a deterministic sensitivity range whose width expands with missing evidence and weekly volatility.
 Every protocol is scored by the same function.
 Ties are broken deterministically by slug.
 
@@ -64,9 +64,14 @@ Validation measures comparative calibration, not certainty about a future token.
 
 ## Launch probability and expected value
 
-Launch probability uses the observed live-token prevalence among protocols in the same broad category and within one order of magnitude of TVL.
-Two live and three non-live pseudo-observations smooth sparse peer groups.
-Probability is discounted after 365 tokenless days and bounded between 5 and 75 percent.
+Launch probability comes from a regularized logistic model fitted separately from the value model.
+Its eligible sample contains 604 non-CEX protocols with positive TVL: live-token records plus structurally rankable pre-token records.
+Predictors are log TVL, log recorded age plus 30 days, clamped seven-day growth, chain count, missing-data indicators, sufficiently represented categories, and nine named chain indicators.
+Protocol names and market caps never enter the odds feature vector.
+Probabilities are bounded between 2 and 95 percent after fitting.
+Five-fold validation predicts every protocol only from the other four folds.
+Its Brier score is 0.149 versus 0.158 for the training-fold prevalence baseline, with AUC 0.677.
+A chronological blind test trains on the oldest 80 percent and tests the newest 20 percent; its Brier score is 0.072 and AUC is 0.749.
 Expected launch value is peer-fitted value multiplied by this probability.
 The ranking remains ordered by implied value to satisfy the official board contract; expected value is displayed alongside it.
 

@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/kishag212/launchscope-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/kishag212/launchscope-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-LaunchScope turns make.fun’s sealed DefiLlama snapshot into a tested pre-token opportunity board. It fits valuation relationships on 119 live-token peers, validates them out of sample, estimates launch odds, and gives every protocol a fee-and-carry-aware farming verdict.
+LaunchScope turns make.fun’s sealed DefiLlama snapshot into a tested pre-token opportunity board. It fits valuation relationships on 119 live-token peers, fits launch odds separately across 604 eligible protocols, validates both models out of sample, and gives every protocol a fee-and-carry-aware farming verdict.
 
 The full selection rules, model assumptions, risk flags, and planning logic are documented in [METHODOLOGY.md](METHODOLOGY.md).
 
@@ -14,7 +14,8 @@ The full selection rules, model assumptions, risk flags, and planning logic are 
 - Keeps live-token protocols out of the pre-token ranking.
 - Learns an auditable ridge-regression valuation from live-token TVL, age, growth, and broad category peers.
 - Reports deterministic five-fold and time-ordered holdouts against a flat TVL-multiple baseline.
-- Estimates smoothed launch probability and probability-weighted expected value.
+- Estimates launch probability with a separate regularized logistic model using TVL, age, momentum, category, and chain signals.
+- Reports five-fold odds calibration and a chronological blind test (0.749 forward AUC; 0.072 Brier score).
 - Prices each farm plan net of network fees and 4.25% annual opportunity-cost carry.
 - Offers high-conviction, momentum, and lean-capital shortlists.
 - Works entirely offline with no framework, package dependency, or network request.
