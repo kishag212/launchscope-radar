@@ -69,7 +69,7 @@ tbody tr { cursor: pointer; transition: background .14s ease; } tbody tr:hover,t
 .empty { padding: 64px 24px; text-align: center; }.empty p { margin-top: 8px; color: var(--muted); }
 .button { min-height: 38px; margin-top: 16px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }.button.primary { background: var(--lime); color: var(--night); border-color: var(--lime); font-weight: 700; }
 .model { margin-top: 18px; padding: 22px; display: grid; grid-template-columns: .7fr 1.3fr; gap: 22px; }.model-copy p { margin-top: 8px; color: var(--muted); }.formula { padding: 15px; border: 1px solid var(--line); border-radius: 10px; background: var(--night); color: var(--cyan); font: .78rem/1.7 var(--mono); overflow-wrap: anywhere; }
-.detail { position: fixed; inset: 0 0 0 auto; width: min(720px,98vw); max-height: 100%; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--navy); color: var(--text); overflow-y: auto; }
+.detail { position: fixed; inset: 0 0 0 auto; width: min(980px,98vw); max-height: 100%; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--navy); color: var(--text); overflow-y: auto; }
 .detail::backdrop { background: rgba(1,7,15,.76); backdrop-filter: blur(4px); }.detail[hidden] { display:none; }
 .detail-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: start; gap: 16px; padding: 18px 20px; background: rgba(13,27,45,.96); border-bottom: 1px solid var(--line); }.detail-head h2 { margin-top: 4px; font-size: 1.7rem; }
 .close { min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }.detail-body { padding: 0 20px 24px; }
@@ -78,6 +78,23 @@ tbody tr { cursor: pointer; transition: background .14s ease; } tbody tr:hover,t
 .equation { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; }.proof-note { margin-top:9px; color:var(--muted); font:.7rem/1.5 var(--mono); }
 .risk-list { display:flex; flex-wrap:wrap; gap:7px; }.risk { padding:6px 8px; border:1px solid rgba(255,200,87,.35); border-radius:7px; color:var(--gold); font-size:.76rem; }
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: plan; display: grid; gap: 7px; }.steps li { counter-increment: plan; display: grid; grid-template-columns: 28px 1fr; gap: 9px; padding: 9px 10px; background: var(--panel); border-radius: 8px; }.steps li::before { content: counter(plan); width: 24px; height: 24px; display:grid; place-items:center; border-radius:50%; background:var(--lime); color:var(--night); font:700 .68rem/1 var(--mono); }.steps b { display:block; font-size:.82rem; }.cost { grid-column: 2; display:block; margin-top:-3px; color:var(--muted); font:.68rem/1.4 var(--mono); }
+@media (min-width: 1100px) {
+  .detail-head { padding: 14px 18px; }
+  .detail-head h2 { font-size: 1.45rem; }
+  .detail-body { padding: 0 18px 18px; }
+  .detail-section { margin-top: 11px; padding-top: 10px; }
+  .detail-section h3 { margin-bottom: 8px; }
+  .decision-grid { grid-template-columns: repeat(4,1fr); }
+  .decision-grid > div { padding: 8px; }
+  .factor-grid { grid-template-columns: repeat(6,1fr); }
+  .equation div { padding: 8px; }
+  .proof-note { margin-top: 7px; line-height: 1.35; }
+  .steps { grid-template-columns: repeat(2,1fr); gap: 6px; }
+  .steps li { grid-template-columns: 24px 1fr; gap: 7px; padding: 7px 8px; align-content: start; }
+  .steps li::before { width: 21px; height: 21px; }
+  .steps b { font-size: .72rem; line-height: 1.32; }
+  .cost { font-size: .61rem; line-height: 1.3; }
+}
 @media (max-width: 900px) { .shell { padding: 14px 14px 44px; }.top { align-items:flex-start; }.top-meta { display:none; }.overview { grid-template-columns:1fr; gap:20px; padding-top:26px; }.metrics,.shortcuts { grid-template-columns: 1fr 1fr; }.controls { position:static; }.field,.field input,.field select { width:100%; min-width:0; }.count { width:100%; }.model { grid-template-columns:1fr; } }
 @media (max-width: 520px) { .metrics,.shortcuts { grid-template-columns:1fr; } h1 { font-size:2.65rem; } }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition:none!important; } }
