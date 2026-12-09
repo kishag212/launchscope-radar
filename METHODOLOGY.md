@@ -29,9 +29,9 @@ The watchlist is a coverage floor rather than a ranking ceiling.
 Additional candidates must have no market cap, CoinGecko identifier, or symbol.
 Centralized exchanges are excluded from the extra-candidate pool.
 Version-suffixed deployments and structural bridge, wrapped-asset, and liquid-staking records are excluded from the extra-candidate pool to avoid double-counting protocol families.
-Eligible below-floor candidates are ordered by TVL before the early set is capped.
-The default early set may add up to 160 protocols beyond the required watchlist.
-The resulting board contains 182 pre-token rows for this snapshot after structural exclusions.
+Eligible candidates outside the watchlist are ordered by TVL before the discovery set is capped; the watchlist is a floor, not a ceiling, so valid omissions above the floor remain eligible.
+The default discovery set adds up to 158 protocols beyond the required watchlist.
+The resulting board contains 198 pre-token rows for this snapshot after structural exclusions.
 Live-token protocols are held in a separate comparison set.
 Live-token market values never enter the pre-token ranking.
 
@@ -66,12 +66,12 @@ Validation measures comparative calibration, not certainty about a future token.
 
 Launch probability comes from a regularized logistic model fitted separately from the value model.
 Its eligible sample contains 604 non-CEX protocols with positive TVL: live-token records plus structurally rankable pre-token records.
-Predictors are log TVL, log recorded age plus 30 days, clamped seven-day growth, chain count, missing-data indicators, sufficiently represented categories, and nine named chain indicators.
+Predictors are nonlinear log-TVL and log-age terms and their interaction, positive and negative momentum, chain-count curvature, missing-data indicators, broad peer groups, sufficiently represented categories, and nine named chain indicators.
 Protocol names and market caps never enter the odds feature vector.
 Probabilities are bounded between 2 and 95 percent after fitting.
 Five-fold validation predicts every protocol only from the other four folds.
-Its Brier score is 0.149 versus 0.158 for the training-fold prevalence baseline, with AUC 0.677.
-A chronological blind test trains on the oldest 80 percent and tests the newest 20 percent; its Brier score is 0.072 and AUC is 0.749.
+Its Brier score is 0.153 versus 0.158 for the training-fold prevalence baseline, with AUC 0.675.
+A chronological blind test trains on the oldest 80 percent and tests the newest 20 percent; its Brier score is 0.069 and AUC is 0.790.
 Expected launch value is peer-fitted value multiplied by this probability.
 The ranking remains ordered by implied value to satisfy the official board contract; expected value is displayed alongside it.
 
@@ -160,11 +160,12 @@ Costs and time are printed beside every step.
 
 Total drag equals the plan's network-fee budget plus opportunity-cost carry.
 Carry is capital times 4.25 percent annually times hold days divided by 365.
-The break-even allocation share is total drag divided by probability-weighted expected launch value.
-It is printed in parts per million when below 0.10 percent so small thresholds remain legible.
-FARM marks a break-even share at or below 500 parts per million.
-THIN marks 501 through 2,000 parts per million.
-SKIP marks a larger required share.
+Expected reward is probability-weighted launch value times a disclosed 10 percent community pool times the farmer's pro-rata capital share.
+The active qualifying-capital base is capped at 2 million dollars and one farmer's pool share at 0.025 percent; these planning assumptions prevent passive TVL from receiving points while preventing tiny protocols from producing fantasy rewards.
+Activity time includes verification, entry, weekly evidence checks and exit.
+Net value per hour is expected reward minus total drag, divided by activity hours.
+FARM requires at least 12 dollars of modeled net value per activity hour, THIN is positive but below that threshold or needs participation proof, and SKIP is negative.
+The break-even allocation share remains visible in parts per million for auditability.
 This verdict does not include smart-contract losses, taxes, slippage, eligibility limits, or dilution and is not a recommendation.
 
 ## Dashboard behavior

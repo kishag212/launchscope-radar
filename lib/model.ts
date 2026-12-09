@@ -1,7 +1,7 @@
 // The token radar's model: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and may add
-// pre-token protocols below the watchlist floor: the early rows the radar exists to find. A protocol is
+// pre-token protocols beyond the required watchlist: the discovery rows the radar exists to find. A protocol is
 // pre-token when its index entry records no token (no market cap, no CoinGecko id, no symbol); the
 // snapshot's live-token protocols are kept apart and shown as the market's own values, never mixed into
 // the ranked board.
@@ -10,8 +10,9 @@
 //
 //   log(value) = intercept + b1 log(TVL) + b2 log(age+30) + b3 growth + category
 //
-// Ridge regression fits value; a separate logistic model fits launch odds. Five-fold and time-ordered
-// holdouts test both, no protocol name is ever a feature, and fee-plus-carry economics stay separate.
+// Ridge regression fits the value/TVL relationship; a separate nonlinear logistic model fits launch
+// odds. Five-fold and time-ordered holdouts test both, no protocol name is ever a feature, and
+// fee-plus-carry economics stay separate.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -54,7 +55,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'launchscope-5 dual-fit';
+export const MODEL_VERSION = 'launchscope-6 evidence-economics';
 
 const PEER_GROUPS = ['credit', 'yield', 'exchange', 'staking', 'infra', 'trading'] as const;
 type PeerGroup = typeof PEER_GROUPS[number] | 'other';
@@ -96,8 +97,8 @@ export interface UniverseSummary {
   other_pre_token: number;
 }
 
-/** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
-export const EARLY_ROWS = 160;
+/** How many rankable pre-token protocols beyond the required watchlist the radar carries, by TVL. */
+export const EARLY_ROWS = 158;
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -127,8 +128,8 @@ export interface BoardRow {
   implied_value_usd: number;
   model: {
     intercept: number;
-    tvl_exponent: number;
-    age_exponent: number;
+    tvl_linear: number;
+    age_coefficient: number;
     growth_coefficient: number;
     category_adjustment: number;
     growth_pct: number;
@@ -156,6 +157,10 @@ export interface RadarRow {
   carry_cost_usd: number;
   total_drag_usd: number;
   break_even_share_ppm: number;
+  expected_reward_usd: number;
+  net_reward_usd: number;
+  activity_hours: number;
+  net_value_per_hour_usd: number;
   farm_verdict: 'FARM' | 'THIN' | 'SKIP';
   confidence_score: number;
   confidence_label: 'high' | 'medium' | 'speculative';
@@ -341,7 +346,8 @@ export function validatePeerModel(snapshot: Snapshot, model: ModelConstants = MO
 }
 
 function oddsRows(snapshot: Snapshot): SnapshotProtocol[] {
-  return snapshot.protocols.filter((p) => p.category !== 'CEX' && p.tvl_usd > 0 && (!isPreToken(p) || isRankable(p)));
+  const oddsStructural = /(bridge|cross chain|liquid staking|restaking|wrapped|reserve currency)/i;
+  return snapshot.protocols.filter((p) => p.category !== 'CEX' && p.tvl_usd > 0 && (!isPreToken(p) || (!VERSIONED.test(p.name) && !oddsStructural.test(p.category ?? ''))));
 }
 
 const ODDS_CHAINS = ['ethereum', 'solana', 'base', 'arbitrum', 'bitcoin', 'bsc', 'polygon', 'avalanche', 'cosmos'] as const;
@@ -360,14 +366,24 @@ function oddsFeatures(protocol: SnapshotProtocol, snapshot: Snapshot, model: Mod
   const growth = Math.min(model.growth_cap, Math.max(model.growth_floor, finite(protocol.change_7d, 0))) / 100;
   const category = (protocol.category ?? 'Other').toLowerCase();
   const chains = protocol.chains.map((chain) => chain.toLowerCase());
+  const logTvl = (Math.log(Math.max(1, protocol.tvl_usd)) - Math.log(50_000_000)) / 4;
+  const logAge = (Math.log(age + 30) - Math.log(395)) / 3;
+  const chainCount = Math.min(5, protocol.chains.length) / 5;
   return [
     1,
-    (Math.log(Math.max(1, protocol.tvl_usd)) - Math.log(50_000_000)) / 4,
-    (Math.log(age + 30) - Math.log(395)) / 3,
+    logTvl,
+    logTvl * logTvl,
+    logAge,
+    logAge * logAge,
+    logTvl * logAge,
     growth,
-    Math.min(5, protocol.chains.length) / 5,
+    Math.max(0, growth),
+    Math.max(0, -growth),
+    chainCount,
+    chainCount * chainCount,
     protocol.change_7d === null ? 1 : 0,
     protocol.listed_at === null ? 1 : 0,
+    ...PEER_GROUPS.map((name) => peerGroup(protocol.category) === name ? 1 : 0),
     ...categories.map((name) => category === name ? 1 : 0),
     ...ODDS_CHAINS.map((name) => chains.some((chain) => chain.includes(name)) ? 1 : 0),
   ];
@@ -377,12 +393,12 @@ const sigmoid = (n: number): number => 1 / (1 + Math.exp(-Math.max(-20, Math.min
 
 function fitOddsModel(snapshot: Snapshot, rows: SnapshotProtocol[] = oddsRows(snapshot), model: ModelConstants = MODEL): FittedOddsModel {
   const categories = oddsCategories(snapshot);
-  const featureNames = ['intercept', 'log_tvl', 'log_age_plus_30', 'growth_7d', 'chain_count', 'growth_missing', 'age_missing', ...categories.map((name) => `category:${name}`), ...ODDS_CHAINS.map((name) => `chain:${name}`)];
+  const featureNames = ['intercept', 'log_tvl', 'log_tvl_sq', 'log_age', 'log_age_sq', 'tvl_age', 'growth_7d', 'growth_positive', 'growth_negative', 'chain_count', 'chain_count_sq', 'growth_missing', 'age_missing', ...PEER_GROUPS.map((name) => `peer:${name}`), ...categories.map((name) => `category:${name}`), ...ODDS_CHAINS.map((name) => `chain:${name}`)];
   const width = featureNames.length;
   const coefficients = Array<number>(width).fill(0);
-  const rate = 0.24;
-  const regularization = 0.25;
-  for (let step = 0; step < 900; step++) {
+  const rate = 0.32;
+  const regularization = 0.6;
+  for (let step = 0; step < 1_600; step++) {
     const gradient = Array<number>(width).fill(0);
     for (const protocol of rows) {
       const x = oddsFeatures(protocol, snapshot, model, categories);
@@ -391,7 +407,8 @@ function fitOddsModel(snapshot: Snapshot, rows: SnapshotProtocol[] = oddsRows(sn
       for (let i = 0; i < width; i++) gradient[i] += (prediction - y) * x[i]!;
     }
     for (let i = 0; i < width; i++) {
-      const penalty = i === 0 ? 0 : regularization * coefficients[i]!;
+      const isExactCategory = featureNames[i]!.startsWith('category:');
+      const penalty = i === 0 ? 0 : (isExactCategory ? regularization * 1.75 : regularization) * coefficients[i]!;
       coefficients[i] -= rate * (gradient[i]! / Math.max(1, rows.length) + penalty / Math.max(1, rows.length));
     }
   }
@@ -463,7 +480,7 @@ function validateOddsModel(snapshot: Snapshot, model: ModelConstants): Pick<Vali
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
-const STRUCTURAL_SET_ASIDE = /(bridge|cross chain|liquid staking|restaking|wrapped|reserve currency)/i;
+const STRUCTURAL_SET_ASIDE = /(bridge|cross chain|liquid staking|liquid restaking|restaking|restaked btc|wrapped|wrapper|reserve currency)/i;
 
 /** Whether a protocol records no token at all. */
 export function isPreToken(p: SnapshotProtocol): boolean {
@@ -499,10 +516,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
-  // The early radar: pre-token protocols below the watchlist floor, by TVL, capped. Never a replacement
-  // for a watchlist row: a chosen protocol stays chosen.
+  // Discovery rows: rankable pre-token protocols beyond the required watchlist, ordered by TVL and
+  // capped. Never a replacement for a watchlist row: a chosen protocol stays chosen.
   const early = snapshot.protocols
-    .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
+    .filter((p) => !chosen.has(p.slug) && isRankable(p))
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
@@ -531,8 +548,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     implied_value_usd: s.implied,
     model: {
       intercept: fitted.coefficients[0]!,
-      tvl_exponent: fitted.coefficients[1]!,
-      age_exponent: fitted.coefficients[2]!,
+      tvl_linear: fitted.coefficients[1]!,
+      age_coefficient: fitted.coefficients[2]!,
       growth_coefficient: fitted.coefficients[3]!,
       category_adjustment: s.x.slice(4).reduce((sum, value, i) => sum + value * fitted.coefficients[i + 4]!, 0),
       growth_pct: s.growthPct,
@@ -724,8 +741,18 @@ export function radarRow(row: BoardRow, snapshot: Snapshot, fittedOdds: FittedOd
   const carryCost = capitalFor(protocol) * MODEL.carry_rate * holdDays / 365;
   const totalDrag = totalFees + carryCost;
   const breakEvenPpm = Math.max(1, Math.round((totalDrag / Math.max(1, expectedValue)) * 1_000_000));
+  // A farm cannot earn the protocol's whole token value. Model a transparent pro-rata claim on a
+  // 10% community pool against at most $2m of active qualifying capital, capped at 0.025% of the pool.
+  // The cap keeps tiny protocols from producing fantasy rewards; the active-base ceiling avoids
+  // pretending every dollar of passive TVL earns points.
+  const activeCapitalBase = Math.min(protocol.tvl_usd, 2_000_000);
+  const participationShare = Math.min(0.00025, capitalFor(protocol) / Math.max(1, activeCapitalBase));
+  const expectedReward = expectedValue * 0.10 * participationShare;
+  const activityHours = 0.83 + Math.ceil(holdDays / 7) * 0.2;
+  const netReward = expectedReward - totalDrag;
+  const netPerHour = netReward / activityHours;
   const needsParticipationProof = /(payment|chain|infrastructure)/i.test(protocol.category ?? '');
-  const verdict: 'FARM' | 'THIN' | 'SKIP' = breakEvenPpm > 2_000 ? 'SKIP' : needsParticipationProof ? 'THIN' : breakEvenPpm <= 500 ? 'FARM' : 'THIN';
+  const verdict: 'FARM' | 'THIN' | 'SKIP' = netPerHour < 0 ? 'SKIP' : needsParticipationProof || netPerHour < 12 ? 'THIN' : 'FARM';
   return {
     rank: row.rank,
     slug: row.slug,
@@ -744,6 +771,10 @@ export function radarRow(row: BoardRow, snapshot: Snapshot, fittedOdds: FittedOd
     carry_cost_usd: round2(carryCost),
     total_drag_usd: round2(totalDrag),
     break_even_share_ppm: breakEvenPpm,
+    expected_reward_usd: round2(expectedReward),
+    net_reward_usd: round2(netReward),
+    activity_hours: round2(activityHours),
+    net_value_per_hour_usd: round2(netPerHour),
     farm_verdict: verdict,
     confidence_score: confidence,
     confidence_label: confidence >= 85 ? 'high' : confidence >= 68 ? 'medium' : 'speculative',

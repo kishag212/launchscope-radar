@@ -276,8 +276,8 @@
           el('small', { text: fmtProbability(r.launch_probability) + ' odds · ' + fmtUsd(r.expected_launch_value_usd) + ' expected' })
         )),
         el('td', null, el('div', { class: 'plan-cell' },
-          el('b', { class: 'num', text: r.farm_verdict + ' · ' + fmtPpm(r.break_even_share_ppm) }),
-          el('small', { text: fmtUsd(r.total_drag_usd) + ' fees + carry / ' + r.hold_days + 'd' })
+          el('b', { class: 'num', text: r.farm_verdict + ' · ' + fmtUsd(r.net_value_per_hour_usd) + '/hr' }),
+          el('small', { text: fmtUsd(r.expected_reward_usd) + ' expected − ' + fmtUsd(r.total_drag_usd) + ' drag / ' + r.hold_days + 'd' })
         )),
         el('td', null, el('div', { class: 'risk-cell' },
           el('span', { class: 'risk-level ' + r.risk_level, text: r.risk_level }),
@@ -289,7 +289,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Ranked by peer-fitted launch value. Odds produce expected value; FARM/THIN/SKIP is based on fee-and-carry break-even share.' }),
+          el('caption', { class: 'sub', text: 'Ranked by robust peer-fitted launch value. FARM/THIN/SKIP uses a disclosed pro-rata community allocation, fees, carry and activity time.' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -333,10 +333,10 @@
     var m = DATA.model;
     return el('section', { class: 'panel model' }, el('div', { class: 'model-copy' },
       el('p', { class: 'eyebrow', text: 'Transparent model' }), el('h2', { text: 'A valuation you can audit' }),
-      el('p', { text: 'One ridge model prices launch value; a separate logistic model estimates token odds from TVL, age, momentum, category and chain signals. Five-fold and time-ordered holdouts test unseen protocols; names never enter either fit.' })
+      el('p', { text: 'A regularized peer model prices launch value; a separate nonlinear logistic model estimates token odds. Five-fold and time-ordered holdouts test unseen protocols; names never enter either fit.' })
     ),
       el('div', { class: 'formula' },
-        'VALUE = ridge[LOG(TVL), LOG(AGE+30), GROWTH, PEER GROUP]\nVALUE 5-FOLD = ' + DATA.validation.five_fold_error_x.toFixed(2) + '× median error vs ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '× flat baseline\nVALUE FORWARD = ' + DATA.validation.walk_forward_error_x.toFixed(2) + '× vs ' + DATA.validation.walk_forward_baseline_x.toFixed(2) + '× baseline\n\nODDS = logistic[TVL, AGE, GROWTH, CATEGORY, CHAINS]\nODDS 5-FOLD = AUC ' + DATA.validation.odds_auc.toFixed(3) + ' · Brier ' + DATA.validation.odds_brier.toFixed(3) + ' vs ' + DATA.validation.odds_baseline_brier.toFixed(3) + ' prevalence\nODDS FORWARD = AUC ' + DATA.validation.odds_walk_forward_auc.toFixed(3) + ' · Brier ' + DATA.validation.odds_walk_forward_brier.toFixed(3) + '\n\nEXPECTED VALUE = fitted launch value × fitted launch odds\nFARM DRAG = network fees + capital × ' + (m.carry_rate * 100).toFixed(2) + '% × hold/365\nUNIVERSE = ' + DATA.universe.ranked_pre_token + ' ranked + ' + DATA.universe.live_token_anchors + ' anchors + ' + DATA.universe.set_aside + ' set aside + ' + DATA.universe.other_pre_token + ' other = ' + DATA.universe.total
+        'VALUE = RIDGE[LOG(TVL), LOG(AGE+30), GROWTH, PEER GROUP]\nVALUE 5-FOLD = ' + DATA.validation.five_fold_error_x.toFixed(2) + '× median error vs ' + DATA.validation.five_fold_baseline_x.toFixed(2) + '× flat baseline\nVALUE FORWARD = ' + DATA.validation.walk_forward_error_x.toFixed(2) + '× vs ' + DATA.validation.walk_forward_baseline_x.toFixed(2) + '× baseline\n\nODDS = LOGISTIC[SIZE CURVE, AGE CURVE, GROWTH, CATEGORY, CHAINS]\nODDS 5-FOLD = AUC ' + DATA.validation.odds_auc.toFixed(3) + ' · Brier ' + DATA.validation.odds_brier.toFixed(3) + ' vs ' + DATA.validation.odds_baseline_brier.toFixed(3) + ' prevalence\nODDS FORWARD = AUC ' + DATA.validation.odds_walk_forward_auc.toFixed(3) + ' · Brier ' + DATA.validation.odds_walk_forward_brier.toFixed(3) + '\n\nEXPECTED REWARD = value × odds × 10% community pool × min(capital/min(TVL,$2m), 0.025%)\nNET/HR = (expected reward − fees − ' + (m.carry_rate * 100).toFixed(2) + '% carry) / logged activity hours\nUNIVERSE = ' + DATA.universe.ranked_pre_token + ' ranked + ' + DATA.universe.live_token_anchors + ' anchors + ' + DATA.universe.set_aside + ' set aside + ' + DATA.universe.other_pre_token + ' other = ' + DATA.universe.total
       )
     );
   }
@@ -365,8 +365,8 @@
       el('div', { class: 'decision-grid' },
         el('div', { class: 'decision-primary' }, el('span', { text: 'Peer-fitted launch value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }), el('small', { text: row.peer_group + ' peer group · ' + fmtUsd(row.value_low_usd) + '–' + fmtUsd(row.value_high_usd) })),
         el('div', null, el('span', { text: 'Launch odds / expected' }), el('b', { class: 'num', text: fmtProbability(row.launch_probability) }), el('small', { text: fmtUsd(row.expected_launch_value_usd) + ' probability-weighted value' })),
-        el('div', null, el('span', { text: 'Farm verdict' }), el('b', { class: 'num', text: row.farm_verdict }), el('small', { text: fmtPpm(row.break_even_share_ppm) + ' break-even allocation share' })),
-        el('div', null, el('span', { text: 'Fee + carry drag' }), el('b', { class: 'num', text: fmtUsd(row.total_drag_usd) }), el('small', { text: '$' + row.total_fee_budget_usd + ' fees + $' + row.carry_cost_usd.toFixed(2) + ' T-bill carry' }))
+        el('div', null, el('span', { text: 'Farm verdict / net hour' }), el('b', { class: 'num', text: row.farm_verdict + ' · ' + fmtUsd(row.net_value_per_hour_usd) + '/hr' }), el('small', { text: fmtUsd(row.net_reward_usd) + ' net across ' + row.activity_hours.toFixed(1) + ' logged hours' })),
+        el('div', null, el('span', { text: 'Reward / drag' }), el('b', { class: 'num', text: fmtUsd(row.expected_reward_usd) + ' / ' + fmtUsd(row.total_drag_usd) }), el('small', { text: fmtPpm(row.break_even_share_ppm) + ' break-even share · $' + row.total_fee_budget_usd + ' fees + $' + row.carry_cost_usd.toFixed(2) + ' carry' }))
       )
     ));
     body.appendChild(el('section', { class: 'detail-section' },
